@@ -1,0 +1,95 @@
+module Main where
+
+import NoG
+import Control.Monad (unless, forM_)
+import Data.Either (isLeft)
+import qualified Data.Map.Strict as M
+import Data.Time (UTCTime)
+import Test.QuickCheck hiding (Result, label, collect)
+import System.Exit (exitFailure)
+
+now :: UTCTime
+now = read "2026-12-21 00:00:00 UTC"
+
+save :: ProjectId -> Repo -> Result Repo
+save p = commit p Inherited "Tester" now "change"
+
+put :: ProjectId -> String -> Repo -> Result Repo
+put p = editFile p "code" . Just
+
+fixture :: Result Repo
+fixture = newRepo "local" "r" "Research"
+  >>= initProject "r" "p" "PwCC"
+  >>= initProject "p" "a" "Parser"
+  >>= initProject "p" "b" "Benchmarks"
+  >>= initProject "r" "c" "CubeSat"
+  >>= put "a" "initial" >>= put "c" "initial" >>= save "r"
+
+checkModel :: Result ()
+checkModel = do
+  r <- fixture
+  let check = flip require
+  check "cycle" (isLeft (moveProject "p" "a" r))
+  check "collision" (isLeft (renameProject "p" "CubeSat" r))
+  check "traversal" (isLeft (editFile "p" "../x" (Just "") r))
+  check "empty" (isLeft (save "r" r))
+  dirty <- put "a" "parser" r >>= put "c" "sat"
+  local <- save "p" dirty
+  check "sibling edit lost" (working local == working dirty && tree (base local) /= working local)
+  check "dirty checkout" (isLeft (checkout ("local",1) local))
+  both <- commit "r" All "Tester" now "both" dirty
+  check "shared commit" (all (\p -> history p both == Right [("local",1),("local",2)]) ["a","p","c","r"])
+  moved <- moveProject "a" "c" both >>= save "r"
+  check "moved history" (history "a" moved == Right [("local",1),("local",2),("local",3)])
+  past <- checkout ("local",1) moved
+  check "restore" (working past == working r && graph past == graph moved)
+  alt <- branch "r" "experiment" past >>= put "a" "fork" >>= save "a"
+  back <- switch "r" "main" alt
+  check "branch isolation" (working back == working moved)
+  dev <- override "p" "dev" r >>= put "a" "dev" >>= put "c" "other" >>= save "r"
+  check "override ignored" (working dev /= tree (base dev))
+  saved <- commit "r" All "Tester" now "include" dev
+  rel <- switch "r" "release" saved
+  check "pin" (active rel "a" == "dev" && active rel "c" == "release")
+  mainR <- switch "r" "main" rel >>= inherit "p"
+  check "inherit" (localFiles (working mainR) "a" == localFiles (working r) "a")
+  (parentRepo,child) <- detach "remote" "p" "Tester" now both
+  check "privacy" (all (M.notMember "c" . projects . tree . recorded) (graph child))
+  updated <- put "a" "remote" child >>= save "a"
+  joined <- attach "r" updated "Tester" now parentRepo
+  check "attach" (M.lookup "PwCC/Parser/code" (filesystem (working joined)) == Just "remote")
+  check "origins" (history "a" joined == Right [("local",1),("local",2),("remote",3)])
+  conflict <- put "a" "local" both >>= save "a"
+  check "divergence" (isLeft (attach "r" updated "Tester" now conflict))
+  promoted <- editFile "r" "src/main" (Just "text") r
+  promoted' <- initProject "r" "src" "src" promoted
+  check "promotion" (filesystem (working promoted') == filesystem (working promoted))
+
+propertyRun :: (Repo -> Result ()) -> Property
+propertyRun test = case fixture >>= test of
+  Left err -> counterexample err False
+  Right () -> property True
+
+properties :: [(String, Property)]
+properties =
+  [ ("rename and restore", forAll (listOf1 (elements ['a'..'z'])) $ \label -> propertyRun $ \r -> do
+      s <- renameProject "p" label r >>= save "r"
+      old <- checkout ("local",1) s
+      require (working old == working r && history "a" r == history "a" s) "identity")
+  , ("detach and reattach", forAll arbitrary $ \v -> propertyRun $ \r -> do
+      x <- put "a" v r >>= save "r"
+      (rest,child) <- detach "child" "p" "Tester" now x
+      y <- attach "r" child "Tester" now rest
+      require (working x == working y && history "p" x == history "p" y) "round trip")
+  , ("independent edits", forAll arbitrary $ \v -> propertyRun $ \r -> do
+      a <- put "a" v r >>= put "c" "change" >>= save "c"
+      require (localFiles (tree (base a)) "a" == localFiles (working r) "a") "scope")
+  ]
+
+main :: IO ()
+main = do
+  either fail pure checkModel
+  forM_ properties $ \(labelText,prop) -> do
+    putStrLn labelText
+    result <- quickCheckWithResult stdArgs { maxSuccess = 200 } prop
+    unless (isSuccess result) exitFailure
