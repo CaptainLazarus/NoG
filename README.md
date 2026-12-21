@@ -1,7 +1,9 @@
 # NoG (Not Git)
 
 Phase 1 is a pure Haskell model of version control for nested projects.
-All data lives in memory. The Git repository here tracks development of NoG itself.
+Phase 2 adds a binary codec. Workspace operations still run in memory. The Git repository here tracks development of NoG itself.
+
+See [Design decisions and handoff](DESIGN.md) for the model, tradeoffs and remaining work.
 
 ## Try it
 
@@ -55,6 +57,6 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Persistent storage, real filesystem operations, a CLI and Git import/export
+Disk persistence, real filesystem operations, a CLI and Git import/export
 are future work. Start conversion with one Git monorepo and compare snapshots
 and commit ancestry. Separate exports, configurable policies and links come later.
