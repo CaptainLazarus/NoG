@@ -94,3 +94,36 @@ filesystem s = M.fromList [(path p </> f,v) | ((p,f),v) <- M.toList (files s)]
     path p = case M.lookup p (projects s) of
       Just (Project (Just q) label) -> path q </> label
       _ -> ""
+
+editFile :: ProjectId -> FilePath -> Maybe String -> Repo -> Result Repo
+editFile p f value r = do
+  require (M.member p (projects s) && validPath f) "Invalid file location"
+  checked r { working = s { files = M.alter (const value) (p,f) (files s) } }
+  where s = working r
+
+initProject :: ProjectId -> ProjectId -> FilePath -> Repo -> Result Repo
+initProject owner p label r = do
+  require (M.member owner ps && M.notMember p ps) "Unknown parent or duplicate project"
+  require (all (M.notMember p . projects . tree . recorded) (M.elems (graph r))) "Reused project identity"
+  let promote (q,f) | q == owner && prefix `isPrefixOf` f = (p, drop (length prefix) f)
+                    | otherwise = (q,f)
+      remount (Project (Just q) f) = uncurry (Project . Just) (promote (q,f))
+      remount t = t
+  checked r { working = Snapshot (M.insert p (Project (Just owner) label) (M.map remount ps))
+                                 (M.mapKeys promote (files s)) }
+  where
+    s = working r
+    ps = projects s
+    prefix = label ++ "/"
+
+changeProject :: ProjectId -> (Project -> Project) -> Repo -> Result Repo
+changeProject p fn r = do
+  _ <- lookupE p (projects s)
+  checked r { working = s { projects = M.adjust fn p (projects s) } }
+  where s = working r
+
+renameProject :: ProjectId -> String -> Repo -> Result Repo
+renameProject p label = changeProject p (\t -> t { name = label })
+
+moveProject :: ProjectId -> ProjectId -> Repo -> Result Repo
+moveProject p owner = changeProject p (\t -> t { parent = Just owner })
