@@ -8,7 +8,7 @@ import qualified Data.Set as S
 import Data.Time (UTCTime)
 import NoG.Branch
 import NoG.CommitGraph
-import NoG.FileSystem (validPath)
+import NoG.Path (validPath)
 import NoG.Snapshot
 import NoG.Types
 

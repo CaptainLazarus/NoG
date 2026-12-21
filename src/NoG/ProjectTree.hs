@@ -6,7 +6,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Map.Lazy as Lazy
 import Data.Set (Set)
 import qualified Data.Set as S
-import NoG.FileSystem (validPath)
+import NoG.Path (validPath)
 import NoG.Types (Project(..), ProjectId, ProjectTree, Result, lookupE, require)
 import System.FilePath ((</>))
 

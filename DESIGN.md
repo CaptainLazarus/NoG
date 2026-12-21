@@ -38,6 +38,32 @@ file maps and mount paths. Ordinary empty directories are implicit. An empty
 project has an identity. Independent logical placement of files or projects
 is an optional future feature. The default hierarchy follows physical containment.
 
+## How the three structures work together
+
+The public [NoG module](src/NoG.hs) exports the pure operations. The three
+modules below share data definitions and path rules. None imports the other
+two or performs disk I/O.
+
+| Module | Rules it owns |
+| --- | --- |
+| [FileSystem](src/NoG/FileSystem.hs) | Project-local file keys, collisions and rendering paths given a mount map |
+| [ProjectTree](src/NoG/ProjectTree.hs) | Parents, descendants, root membership and mount paths |
+| [CommitGraph](src/NoG/CommitGraph.hs) | Commit creation, valid history pointers, cycles and ancestry order |
+
+For example, moving Parser from PwCC to Libraries changes its parent.
+Its file keys still start with the same project ID. [Snapshot](src/NoG/Snapshot.hs)
+combines the new mount paths with those keys to derive the new filesystem
+and checks for collisions. The move itself leaves the graph and saved frame
+alone. When the user commits, [Repository](src/NoG/Repository.hs) selects the
+changes, records the frame and advances the appropriate branch heads.
+[Branch](src/NoG/Branch.hs) handles inheritance and pins. [Transfer](src/NoG/Transfer.hs)
+uses the same commit operation when recording a detach or attachment.
+
+On disk, [Transaction](src/NoG/Workspace/Transaction.hs) computes the changed
+paths once, checks them and applies the same plan. [FileIO](src/NoG/Workspace/FileIO.hs)
+checks path components and reads bytes. [Durability](src/NoG/Workspace/Durability.hs)
+handles syncing and atomic replacement.
+
 ## History and checkout
 
 A commit can touch the parent, several children or any combination in scope.
@@ -96,7 +122,9 @@ pins and configuration syntax remain open. No names are reserved today.
   files into the extracted repository.
 - Imported snapshots use the destination's surrounding files at attachment
   time. Reuse recognized origins and reject conflicting identities or divergent
-  edits. Automatic merge, conflict resolution and transferring selected commits
+  edits. For a matching branch, compare tips across the entire subtree.
+  Keep a newer local head, advance to a newer imported head, and reject
+  divergence even on an inactive branch. Automatic merge, conflict resolution and transferring selected commits
   between branches are future work.
 - Optional links to shared files or projects may use copy-on-write. Define
   source updates, copy granularity and ownership before implementing links.
@@ -112,14 +140,21 @@ pins and configuration syntax remain open. No names are reserved today.
    persists operations and restores tracked files. The [disk tests](test/Workspace.hs)
    cover reopening, byte equality, project moves, scoped edits, historical tips,
    later history, collisions, lock contention, malformed state and recovery.
-3. **Phase 3 planned.** Expose tested operations through a CLI.
-4. **Phase 4 planned.** Import and export a single Git monorepo first.
+3. **Phase 2.5 complete.** The three structures have separate implementations.
+   The public API and NoG-v1 encoding remain compatible. Branch selections
+   are checked when loading. Workspace callbacks must return a value derived
+   from their refreshed input. A temporary marker detects an earlier repository
+   returned wholesale, and is excluded from equality and storage.
+   The public model still uses string IDs, contents and errors. Disk operations
+   use byte strings. Changing the public types would require a migration.
+4. **Phase 3 planned.** Expose tested operations through a CLI.
+5. **Phase 4 planned.** Import and export a single Git monorepo first.
    Emit commits in ancestry order, reconstruct snapshots and preserve authors,
    times, messages and representable parent relationships. Import needs declared
    project boundaries. Test snapshots and ancestry across round trips. Open
    questions include mapping mixed branch selections and retaining NoG metadata
    in a separate manifest. Exact Git IDs and lossless conversion are unproven.
-5. **Phase 5 planned.** Offer separate Git repositories with projected histories
+6. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
 The next milestone is Phase 3. Start with the [disk example](README.md#disk-workspace)

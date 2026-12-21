@@ -13,6 +13,7 @@ library
   hs-source-dirs: src
   other-modules:
     NoG.Types
+    NoG.Path
     NoG.FileSystem
     NoG.ProjectTree
     NoG.CommitGraph

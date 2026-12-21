@@ -43,6 +43,9 @@ checkModel = do
   check "empty selection" (rejects r { selections = M.singleton "r" "" })
   check "missing root selection" (rejects r { selections = M.empty })
   check "detached pins" (rejects r { detached = True })
+  check "missing branch head" (rejects r { selections = M.singleton "r" "missing" })
+  let loop c = c { previous = tips (recorded c) }
+  check "cycle in history" (rejects r { graph = M.map loop (graph r) })
   seeded <- switch "p" "dev" r >>= inherit "p"
   copy <- extract "copy" "p" seeded
   advanced <- switch "p" "dev" seeded >>= put "a" "local" >>= save "a" >>= inherit "p"
@@ -62,7 +65,10 @@ checkModel = do
   check "dirty checkout" (isLeft (checkout ("local",1) local))
   both <- commit "r" All "Tester" now "both" dirty
   check "shared commit" (all (\p -> history p both == Right [("local",1),("local",2)]) ["a","p","c","r"])
-  moved <- moveProject "a" "c" both >>= save "r"
+  pendingMove <- moveProject "a" "c" both
+  check "move rewrote local files" (files (working pendingMove) == files (working both))
+  check "move rewrote history" (graph pendingMove == graph both && base pendingMove == base both)
+  moved <- save "r" pendingMove
   check "moved history" (history "a" moved == Right [("local",1),("local",2),("local",3)])
   past <- checkout ("local",1) moved
   check "restore" (working past == working r && graph past == graph moved)

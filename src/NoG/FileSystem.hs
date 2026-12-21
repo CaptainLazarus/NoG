@@ -1,16 +1,12 @@
 module NoG.FileSystem
-  ( validPath, validateFiles, local, materialize ) where
+  ( validateFiles, local, materialize ) where
 
 import Data.List (isPrefixOf, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
+import NoG.Path (validPath)
 import NoG.Types (FileSystem, ProjectId, Result, require)
-import System.FilePath ((</>), splitDirectories, isRelative, joinPath)
-
-validPath :: FilePath -> Bool
-validPath path = isRelative path && not (null path) && joinPath parts == path
-  && all (\x -> x /= "." && x /= ".." && '/' `notElem` x && '\0' `notElem` x) parts
-  where parts = splitDirectories path
+import System.FilePath ((</>), splitDirectories)
 
 -- A mount occupies the same namespace as a file in its owner.
 validateFiles :: [(ProjectId,FilePath)] -> FileSystem -> Result ()

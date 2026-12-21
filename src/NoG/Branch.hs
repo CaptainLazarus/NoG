@@ -1,7 +1,7 @@
 module NoG.Branch
-  ( active, branch, switch, override, inherit, branchFrames, ancestors, scopeOf, clean ) where
+  ( active, branch, switch, override, inherit, branchFrames, ancestors, scopeOf, clean, validateSelections ) where
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, forM_)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import Data.Set (Set)
@@ -80,3 +80,12 @@ inherit p r = do
   let b = active r owner
   restored <- switch p b r
   pure restored { selections = M.delete p (selections restored) }
+
+validateSelections :: Repo -> Result ()
+validateSelections r = do
+  let pins = selections r
+  require (if detached r then M.null pins else M.member (root r) pins) "Invalid root selection"
+  forM_ (M.toList pins) $ \(p,b) -> do
+    require (M.member p (projects (working r)) && not (null b)) "Invalid branch selection"
+    require (M.member (p,b) (branches r) || (M.null (graph r) && p == root r && b == "main"))
+          "Unknown selected branch"
