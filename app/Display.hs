@@ -4,6 +4,7 @@ import Control.Monad (forM_, unless, when)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import System.FilePath ((</>))
 import Data.Time (formatTime, defaultTimeLocale)
 import NoG
 import Paths (scan)
@@ -45,11 +46,14 @@ status dir r p = do
   putStrLn ("Project " ++ location r p ++ "  [" ++ selection r p ++ "]")
   let before = tree (base r)
       after = working r
-      old = filesystem before
-      new = filesystem after
-      prior = projectPaths before
+      ids = subtree after p
       paths = projectPaths after
-  forM_ (M.toList paths) $ \(q,path) -> case M.lookup q prior of
+      prior = projectPaths before
+      old = scopedFiles before ids
+      new = scopedFiles after ids
+      scopedPaths = M.filterWithKey (\q _ -> S.member q ids) paths
+      mount = M.findWithDefault "" p paths
+  forM_ (M.toList scopedPaths) $ \(q,path) -> case M.lookup q prior of
     Nothing -> putStrLn ("  new project  " ++ location r q)
     Just prev -> when (prev /= path) (putStrLn ("  moved project  " ++ prev ++ " -> " ++ path))
   forM_ (M.keysSet old <> M.keysSet new) $ \path -> do
@@ -60,6 +64,13 @@ status dir r p = do
           (_,Nothing) -> "D"
           _ -> "M"
     when (a /= b) (putStrLn ("  " ++ flag ++ "  " ++ path))
-  when (before == after) (putStrLn "Tracked files and projects are clean.")
-  entries <- scan dir ""
+  when (old == new && all (\(q,path) -> M.lookup q prior == Just path) (M.toList scopedPaths))
+    (putStrLn "Tracked files and projects are clean.")
+  entries <- scan dir mount
   forM_ entries $ \path -> unless (M.member path new) (putStrLn ("  ?  " ++ path))
+
+scopedFiles :: Snapshot -> S.Set ProjectId -> M.Map FilePath String
+scopedFiles snap ids =
+  M.fromList [(paths M.! q </> f,v) | ((q,f),v) <- M.toList
+    (M.filterWithKey (\(q,_) _ -> S.member q ids) (files snap))]
+  where paths = projectPaths snap

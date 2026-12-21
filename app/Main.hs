@@ -60,7 +60,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.0"
+dispatch ["--version"] = putStrLn "nog 0.1.0.1"
 dispatch ["init"] = initialize "."
 dispatch ["init",path] = initialize path
 dispatch ("-p":path:args) = workspaceCommand (Just path) args
