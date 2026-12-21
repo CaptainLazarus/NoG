@@ -8,6 +8,9 @@ import Data.Time (UTCTime)
 import Test.QuickCheck hiding (Result, label, collect)
 import System.Exit (exitFailure)
 
+require :: Bool -> String -> Result ()
+require ok err = unless ok (Left err)
+
 now :: UTCTime
 now = read "2026-12-21 00:00:00 UTC"
 
@@ -53,12 +56,17 @@ checkModel = do
   check "pin" (active rel "a" == "dev" && active rel "c" == "release")
   mainR <- switch "r" "main" rel >>= inherit "p"
   check "inherit" (localFiles (working mainR) "a" == localFiles (working r) "a")
+  roundTrip <- switch "r" "release" mainR >>= switch "r" "main"
+  check "pin leaked into main" (working roundTrip == working mainR)
   (parentRepo,child) <- detach "remote" "p" "Tester" now both
   check "privacy" (all (M.notMember "c" . projects . tree . recorded) (graph child))
   updated <- put "a" "remote" child >>= save "a"
   joined <- attach "r" updated "Tester" now parentRepo
   check "attach" (M.lookup "PwCC/Parser/code" (filesystem (working joined)) == Just "remote")
   check "origins" (history "a" joined == Right [("local",1),("local",2),("remote",3)])
+  check "reattach inherits" (active joined "p" == "main" && M.notMember "p" (selections joined))
+  other <- put "a" "other" child >>= save "a"
+  check "same id conflict" (isLeft (attach "r" other "Tester" now joined))
   conflict <- put "a" "local" both >>= save "a"
   check "divergence" (isLeft (attach "r" updated "Tester" now conflict))
   promoted <- editFile "r" "src/main" (Just "text") r

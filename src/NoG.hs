@@ -1,7 +1,16 @@
-module NoG where
+module NoG
+  ( ProjectId, Branch, CommitId, Result, Scope(..)
+  , Project, parent, name, Snapshot, projects, files, Frame, tree, tips
+  , Commit, origin, previous, changed, recorded, author, timestamp, message
+  , Repo, root, workspace, serial, working, base, graph, branches, selections, detached
+  , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles
+  , subtree, validate, commit, history, checkout, active, branch, switch, override, inherit
+  , extract, detach, attach
+  ) where
 
 import Control.Monad (unless, foldM)
-import Data.List (isPrefixOf, tails)
+import Data.List (isPrefixOf, sort)
+import Data.Graph (graphFromEdges, topSort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import Data.Set (Set)
@@ -75,9 +84,10 @@ validate top s = do
   require (all (not . null) (M.keys ps) && all validPath (M.elems mounts)) "Invalid project"
   require (all (\((p,f),_) -> M.member p ps && validPath f) (M.toList (files s))) "Invalid file"
   require (and [a /= b && not (a `isPrefixOf` b || b `isPrefixOf` a)
-               | a:rest <- tails paths, b <- rest]) "File or project path collision"
+               | (a,b) <- zip ordered (drop 1 ordered)]) "File or project path collision"
   where
     ps = projects s
+    ordered = sort paths
     mounts = M.map name ps
     paths = [[q] ++ splitDirectories f | (q,f) <- M.keys (files s)]
          ++ [[q] ++ splitDirectories f | Project (Just q) f <- M.elems ps]
@@ -165,7 +175,8 @@ commit p mode who time msg r = do
   let cid = (workspace r, serial r + 1)
       frame = Frame snapshot (M.union (M.fromSet (const cid) updates) (tips old))
       node = Commit cid (tips old) updates frame who time msg
-      heads = M.fromList [((q,active r q),frame) | u <- S.toList updates, q <- ancestors r u]
+      affected = S.fromList [q | u <- S.toList updates, q <- ancestors r u]
+  heads <- branchFrames r frame affected
   pure r { serial = snd cid, base = frame, graph = M.insert cid node (graph r)
          , branches = M.union heads (branches r) }
   where
@@ -183,7 +194,9 @@ history p r = do
         Nothing -> []
         Just c -> c : follow q (previous (graph r M.! c))
       reachable = S.fromList (concatMap (\q -> follow q (tips (base r))) ids)
-  pure (S.toList reachable)
+      edges = [(k,k,M.elems (previous c)) | (k,c) <- M.toList (graph r)]
+      (dag, decode, _) = graphFromEdges edges
+  pure [k | v <- reverse (topSort dag), let (k,_,_) = decode v, S.member k reachable]
   where ids = S.toList (subtree (working r) p)
 
 clean :: Repo -> Result ()
@@ -205,6 +218,21 @@ splice p src dst = do
   require (S.null (add `S.intersection` M.keysSet (projects rest))) "Project already mounted elsewhere"
   pure (Frame (combine rest (select add (tree src)))
        (M.union (M.withoutKeys (tips dst) remove) (M.restrictKeys (tips src) add)))
+
+-- A parent's branch keeps its own version of an overridden child.
+-- The workspace and the commit snapshot can still show the mixed selection.
+branchFrames :: Repo -> Frame -> Set ProjectId -> Result (Map (ProjectId,Branch) Frame)
+branchFrames r frame ids = M.fromList <$> mapM save (S.toList ids)
+  where
+    save q = do
+      let b = active r q
+          key = (q,b)
+          preserve f child = case M.lookup (child,b) (branches r) of
+            Just source | M.member child (projects (tree f)) -> splice child source f
+            _ -> pure f
+      saved <- foldM preserve frame (boundaries r q)
+      validate (root r) (tree saved)
+      pure (key,saved)
 
 branch :: ProjectId -> Branch -> Repo -> Result Repo
 branch p b r = do
@@ -280,7 +308,7 @@ structure owner who time msg f r = do
   let cid = (workspace r,serial r + 1)
       frame = f { tips = M.insert owner cid (tips f) }
       node = Commit cid (tips f) (S.singleton owner) frame who time msg
-      heads = M.fromList [((q,active r q),frame) | q <- ancestors r owner]
+  heads <- branchFrames r frame (S.fromList (ancestors r owner))
   checked r { working = tree f, base = frame, serial = snd cid
             , graph = M.insert cid node (graph r), branches = M.union heads (branches r)
             , selections = M.restrictKeys (selections r) (M.keysSet (projects (tree f))) }
@@ -315,6 +343,13 @@ attach owner child who time r = do
       compatible q = case M.lookup q (tips (base r)) of
         Nothing -> True
         Just k -> maybe False (elem k . follows q) (M.lookup q (tips (base child)))
+  let sameChange q c k =
+        let ours = tree (recorded (graph r M.! k))
+            theirs = tree (recorded c)
+        in localFiles ours q == localFiles theirs q &&
+           fmap name (M.lookup q (projects ours)) == fmap name (M.lookup q (projects theirs))
+  require (and [sameChange q c k | c <- M.elems (graph child), q <- S.toList (changed c),
+                 Just k <- [M.lookup (q,origin c) known]]) "Conflicting origin"
   require (all compatible (S.toList existing)) "Divergent project histories"
   require (S.disjoint ids (M.keysSet (projects (working r)) S.\\ existing)) "Duplicate identity"
   let rest = Frame (outside existing (working r)) (M.withoutKeys (tips (base r)) existing)
@@ -328,6 +363,8 @@ attach owner child who time r = do
       heads = M.map mount (branches child)
   require (M.null (M.intersection imported (graph r))) "Commit identity collision"
   mapM_ (validate (root r) . tree . recorded) imported
-  let joined = r { graph = M.union imported (graph r), branches = M.union heads (branches r)
-                 , selections = M.union (selections child) (selections r) }
+  let childPins = if active child p == active r owner
+                  then M.delete p (selections child) else selections child
+      joined = r { graph = M.union imported (graph r), branches = M.union heads (branches r)
+                 , selections = M.union childPins (selections r) }
   structure owner who time ("Attach " ++ p) frame joined
