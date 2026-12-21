@@ -1,7 +1,7 @@
 module Main where
 
 import NoG
-import Control.Monad (unless, forM_)
+import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
 import qualified Data.Map.Strict as M
 import Data.Time (UTCTime)
@@ -80,7 +80,27 @@ propertyRun test = case fixture >>= test of
 
 properties :: [(String, Property)]
 properties =
-  [ ("rename and restore", forAll (listOf1 (elements ['a'..'z'])) $ \label -> propertyRun $ \r -> do
+  [ ("generated project trees", forAll (resize 14 (listOf (chooseInt (0,100)))) $ \choices ->
+      propertyRun $ \r -> do
+        let add acc (i,n) = do
+              let owner = M.keys (projects (working acc)) !! (n `mod` M.size (projects (working acc)))
+                  ident = "nested" ++ show i
+              initProject owner ident ident acc >>= put ident ident
+        generated <- foldM add r (zip [1::Int ..] choices)
+        saved <- put "r" "root" generated >>= save "r"
+        (rest,part) <- detach "copy" "p" "Tester" now saved
+        restored <- attach "r" part "Tester" now rest
+        require (working restored == working saved && history "p" restored == history "p" saved) "nested round trip")
+  , ("move preserves earlier commits", forAll (elements ["a","b"]) $ \q -> propertyRun $ \r -> do
+      moved <- moveProject q "c" r >>= save "r"
+      old <- checkout ("local",1) moved
+      require (history q moved == Right [("local",1),("local",2)] && working old == working r) "move")
+  , ("override isolation", forAll (listOf1 (elements ['0'..'9'])) $ \v -> propertyRun $ \r -> do
+      child <- override "p" "experiment" r >>= put "a" v >>= save "a"
+      other <- switch "r" "release" child >>= put "c" v >>= save "r"
+      original <- switch "r" "main" other >>= inherit "p"
+      require (working original == working r && active other "p" == "experiment") "branch leak")
+  , ("rename and restore", forAll (listOf1 (elements ['a'..'z'])) $ \label -> propertyRun $ \r -> do
       s <- renameProject "p" label r >>= save "r"
       old <- checkout ("local",1) s
       require (working old == working r && history "a" r == history "a" s) "identity")
