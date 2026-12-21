@@ -42,6 +42,12 @@ validateRepo r = do
       acyclic (AcyclicSCC _) = True
       acyclic _ = False
   snapshot (working r)
+  let pins = selections r
+  check (if detached r then M.null pins else M.member (root r) pins) "Invalid root selection"
+  forM_ (M.toList pins) $ \(p,b) -> do
+    check (M.member p (projects (working r)) && not (null b)) "Invalid branch selection"
+    check (M.member (p,b) (branches r) || (M.null nodes && p == root r && b == "main"))
+          "Unknown selected branch"
   check (not (null (workspace r)) && serial r >= 0 && serial r < maxBound) "Invalid workspace"
   if M.null nodes then check (M.null (projects (tree (base r))) && M.null (files (tree (base r)))
                            && M.null (tips (base r))) "Invalid initial frame"

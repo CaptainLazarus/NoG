@@ -38,6 +38,20 @@ checkModel :: Result ()
 checkModel = do
   r <- fixture
   let check = flip require
+      rejects repo = isLeft (decodeRepo (encodeRepo repo))
+  check "unknown pin" (rejects r { selections = M.insert "ghost" "dev" (selections r) })
+  check "empty selection" (rejects r { selections = M.singleton "r" "" })
+  check "missing root selection" (rejects r { selections = M.empty })
+  check "detached pins" (rejects r { detached = True })
+  seeded <- switch "p" "dev" r >>= inherit "p"
+  copy <- extract "copy" "p" seeded
+  advanced <- switch "p" "dev" seeded >>= put "a" "local" >>= save "a" >>= inherit "p"
+  retained <- attach "r" copy "Tester" now advanced >>= switch "p" "dev"
+  check "older import rewound dev" (localFiles (working retained) "a" == M.singleton "code" "local")
+  newer <- switch "p" "dev" copy >>= put "a" "remote" >>= save "a" >>= switch "p" "main"
+  fast <- attach "r" newer "Tester" now seeded >>= switch "p" "dev"
+  check "newer import ignored" (localFiles (working fast) "a" == M.singleton "code" "remote")
+  check "divergent dev overwritten" (isLeft (attach "r" newer "Tester" now advanced))
   check "cycle" (isLeft (moveProject "p" "a" r))
   check "collision" (isLeft (renameProject "p" "CubeSat" r))
   check "traversal" (isLeft (editFile "p" "../x" (Just "") r))

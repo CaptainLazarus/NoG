@@ -9,6 +9,8 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import GHC.IO.Handle.Lock (LockMode(ExclusiveLock), hTryLock)
 import NoG
+import NoG.Types (updateSource)
+import Data.Unique (newUnique, hashUnique)
 import NoG.Storage
 import System.Directory
 import System.FilePath
@@ -199,7 +201,12 @@ compatible r next =
 
 updateWorkspace :: FilePath -> (Repo -> Result Repo) -> IO (Result Repo)
 updateWorkspace dir operation = withWorkspace dir $ \state r -> do
-  next <- check (operation r)
+  -- A snapshot saved by an earlier caller can have the same graph even
+  -- after a disk edit. Require a result derived from this refreshed input.
+  source <- Just . hashUnique <$> newUnique
+  candidate <- check (operation r { updateSource = source })
+  unless (updateSource candidate == source) (fail "Stale workspace update")
+  let next = candidate { updateSource = Nothing }
   check (validateRepo next)
   compatible r next
   let pending = dir </> ".nog" </> "pending"

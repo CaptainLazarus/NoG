@@ -9,10 +9,9 @@ module NoG
   , extract, detach, attach
   ) where
 
-import Data.Binary (Binary(..))
+import NoG.Types
 import GHC.Generics (Generic)
-import Text.Read (readMaybe)
-import Control.Monad (unless, foldM)
+import Control.Monad (foldM)
 import Data.List (isPrefixOf, sort)
 import Data.Graph (graphFromEdges, topSort)
 import Data.Map.Strict (Map)
@@ -22,56 +21,6 @@ import qualified Data.Set as S
 import Data.Time (UTCTime)
 import System.FilePath ((</>), splitDirectories, isRelative, joinPath)
 
-type ProjectId = String
-type Branch = String
-type CommitId = (String, Int)
-type Result = Either String
-
-data Project = Project { parent :: Maybe ProjectId, name :: String }
-  deriving (Eq, Show, Generic)
-
--- Each project owns its local paths. Mounting a child changes no file keys.
-data Snapshot = Snapshot
-  { projects :: Map ProjectId Project
-  , files :: Map (ProjectId, FilePath) String
-  } deriving (Eq, Show, Generic)
-
-data Frame = Frame { tree :: Snapshot, tips :: Map ProjectId CommitId }
-  deriving (Eq, Show, Generic)
-
-data Commit = Commit
-  { origin :: CommitId, previous :: Map ProjectId CommitId
-  , changed :: Set ProjectId, recorded :: Frame
-  , author :: String, timestamp :: UTCTime, message :: String
-  } deriving (Eq, Show, Generic)
-
-data Repo = Repo
-  { root :: ProjectId, workspace :: String, serial :: Int
-  , working :: Snapshot, base :: Frame, graph :: Map CommitId Commit
-  , branches :: Map (ProjectId, Branch) Frame
-  , selections :: Map ProjectId Branch, detached :: Bool
-  } deriving (Eq, Show, Generic)
-
-instance Binary Project
-instance Binary Snapshot
-instance Binary Frame
-instance Binary Repo
-
-instance Binary Commit where
-  put c = put (origin c, previous c, changed c, recorded c, author c,
-               show (timestamp c), message c)
-  get = do
-    (o,prev,ids,f,a,t,m) <- get
-    case readMaybe t of
-      Nothing -> fail "Invalid timestamp"
-      Just stamp -> pure (Commit o prev ids f a stamp m)
-
-require :: Bool -> String -> Result ()
-require ok err = unless ok (Left err)
-
-lookupE :: Ord k => k -> Map k v -> Result v
-lookupE k = maybe (Left "Unknown identifier") Right . M.lookup k
-
 empty :: Snapshot
 empty = Snapshot M.empty M.empty
 
@@ -79,7 +28,7 @@ newRepo :: String -> ProjectId -> String -> Result Repo
 newRepo ns p label = do
   require (not (null ns)) "Empty workspace identifier"
   let r = Repo p ns 0 (Snapshot (M.singleton p (Project Nothing label)) M.empty)
-            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False
+            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False Nothing
   checked r
 
 subtree :: Snapshot -> ProjectId -> Set ProjectId
@@ -320,7 +269,7 @@ extract ns p r = do
       b = active r p
   mapM_ (validate p . tree . recorded) nodes
   checked (Repo p ns (M.size nodes) (tree frame) frame nodes (M.insert (p,b) frame heads)
-               (M.insert p b (M.restrictKeys (selections r) ids)) False)
+               (M.insert p b (M.restrictKeys (selections r) ids)) False Nothing)
   where s = working r
 
 -- Record a structural change even if the owner's own file contents are identical.
@@ -382,11 +331,33 @@ attach owner child who time r = do
       imported = M.map (\c -> c { previous = refs (previous c), recorded = mount (recorded c) })
                  (M.filter (\c -> any (\q -> M.notMember (q,origin c) known) (changed c)) (graph child))
       frame = mount (base child)
-      heads = M.map mount (branches child)
+      incoming = M.map mount (branches child)
   require (M.null (M.intersection imported (graph r))) "Commit identity collision"
   mapM_ (validate (root r) . tree . recorded) imported
+  let nodes = M.union imported (graph r)
+  heads <- foldM (mergeHead nodes) (branches r) (M.toList incoming)
   let childPins = if active child p == active r owner
                   then M.delete p (selections child) else selections child
-      joined = r { graph = M.union imported (graph r), branches = M.union heads (branches r)
+      joined = r { graph = nodes, branches = heads
                  , selections = M.union childPins (selections r) }
   structure owner who time ("Attach " ++ p) frame joined
+
+-- A branch can advance through any descendant without moving the owner's
+-- own tip. Compare all of its project histories, ignoring unrelated siblings.
+mergeHead :: Map CommitId Commit -> Map (ProjectId,Branch) Frame
+          -> ((ProjectId,Branch),Frame) -> Result (Map (ProjectId,Branch) Frame)
+mergeHead nodes heads (key@(p,b),incoming) = case M.lookup key heads of
+  Nothing -> accept
+  Just local
+    | extends local incoming -> accept
+    | extends incoming local -> Right heads
+    | otherwise -> Left ("Divergent branch " ++ p ++ "/" ++ b)
+  where
+    accept = Right (M.insert key incoming heads)
+    extends older newer = all follows (M.toList (M.restrictKeys (tips older) (subtree (tree older) p)))
+      where
+        follows (q,k) = reaches (M.lookup q (tips newer))
+          where
+            reaches Nothing = False
+            reaches (Just current) = current == k ||
+              reaches (M.lookup current nodes >>= M.lookup q . previous)

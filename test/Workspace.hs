@@ -51,6 +51,9 @@ checkWorkspace now = do
     reopen >>= assert "initial reopen" . (== initial)
     write "lib/A/code" edited
     write "B/code" edited
+    reject "stale snapshot overwrote edits" (updateWorkspace dir (const (Right initial)))
+    expect "lib/A/code" edited
+    expect "B/code" edited
     scoped <- update (save "a")
     reopen >>= assert "sibling edit" . (== scoped)
     assert "scope" (localFiles (tree (base scoped)) "b" == localFiles (working initial) "b")

@@ -11,6 +11,7 @@ common defaults
 library
   import: defaults
   hs-source-dirs: src
+  other-modules: NoG.Types
   exposed-modules: NoG, NoG.Storage, NoG.Workspace
 
 test-suite model
