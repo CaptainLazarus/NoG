@@ -147,7 +147,10 @@ pins and configuration syntax remain open. No names are reserved today.
    returned wholesale, and is excluded from equality and storage.
    The public model still uses string IDs, contents and errors. Disk operations
    use byte strings. Changing the public types would require a migration.
-4. **Phase 3 planned.** Expose tested operations through a CLI.
+4. **Phase 3 implemented.** The [CLI](app/Main.hs) discovers the workspace,
+   maps paths to project IDs and invokes the tested operations. The CLI
+   generates random IDs and uses UTC timestamps. See the [walkthrough](README.md#try-the-cli)
+   and [executable test](test/cli.py).
 5. **Phase 4 planned.** Import and export a single Git monorepo first.
    Emit commits in ancestry order, reconstruct snapshots and preserve authors,
    times, messages and representable parent relationships. Import needs declared
@@ -157,8 +160,7 @@ pins and configuration syntax remain open. No names are reserved today.
 6. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
-The next milestone is Phase 3. Start with the [disk example](README.md#disk-workspace)
-and expose that workflow through a CLI.
+The next milestone is Phase 4, starting with a single Git monorepo.
 
 ## Filesystem workspaces
 
@@ -170,7 +172,7 @@ Empty directories can remain after moves, checkout or rollback. NoG rejects
 file/directory replacements, nested repositories along managed paths, symbolic
 links, multiply linked files, special files and executables. Contents use one
 character per byte. Permissions and timestamps are unversioned. Replacements
-use private temporary files. Ignore rules and automatic IDs remain open.
+use private temporary files. Ignore rules remain open. The CLI supplies IDs from the OS random source.
 
 ### Durability and recovery
 

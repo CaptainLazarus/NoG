@@ -1,5 +1,5 @@
 module NoG.Workspace
-  ( initWorkspace, openWorkspace, trackFile, updateWorkspace ) where
+  ( initWorkspace, openWorkspace, trackFile, trackFiles, updateWorkspace, exportWorkspace ) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM_, unless)
@@ -12,7 +12,7 @@ import NoG.Storage
 import NoG.Workspace.Durability
 import NoG.Workspace.FileIO
 import NoG.Workspace.Transaction
-import System.Directory (removeDirectoryRecursive, renameDirectory)
+import System.Directory (createDirectory, removeDirectoryRecursive, renameDirectory)
 import System.FilePath
 import System.Posix.Temp (mkdtemp)
 
@@ -35,15 +35,42 @@ openWorkspace dir = withWorkspace dir (\_ -> pure)
 
 -- Only explicit adoption may take ownership of a pre-existing file.
 trackFile :: FilePath -> ProjectId -> FilePath -> IO (Result Repo)
-trackFile dir p f = withWorkspace dir $ \state r -> do
-  candidate <- check (editFile p f (Just "") r)
-  check (validateRepo candidate)
-  let path = projectPaths (working r) M.! p </> f
-  value <- readLocal dir path >>= maybe (fail ("Missing " ++ path)) pure
-  updated <- check (editFile p f (Just (B.unpack value)) r)
+trackFile dir p f = trackFiles dir [(p,f)]
+
+-- A failed path leaves the entire batch untracked.
+trackFiles :: FilePath -> [(ProjectId, FilePath)] -> IO (Result Repo)
+trackFiles dir entries = withWorkspace dir $ \state r -> do
+  let s = working r
+      paths = projectPaths s
+      additions = M.fromList [(key,"") | key <- entries]
+      withFiles extra = r { working = s { files = M.union extra (files s) } }
+      readEntry (p,f) _ = do
+        let path = paths M.! p </> f
+        value <- readLocal dir path >>= maybe (fail ("Missing " ++ path)) pure
+        pure (B.unpack value)
+  -- Validate all names and owners before reading any user-supplied path.
+  check (validateRepo (withFiles additions))
+  updated <- withFiles <$> M.traverseWithKey readEntry additions
   syncTracked dir (working updated) (tree (base r))
   atomicWrite state (encodeRepo updated)
   pure updated
+
+-- Publish an independent, clean extract only after the whole tree is durable.
+exportWorkspace :: FilePath -> Repo -> IO (Result Repo)
+exportWorkspace dir repo = result $ do
+  check (validateRepo repo)
+  unless (working repo == tree (base repo)) (fail "Commit pending edits first")
+  existing <- status dir
+  forM_ existing $ \_ -> fail "Export destination already exists"
+  let parentDir = takeDirectory dir
+  initial <- check (newRepo (workspace repo) (root repo) "export")
+  bracketOnError (mkdtemp (parentDir </> ".nog-export-")) removeDirectoryRecursive $ \stage -> do
+    createDirectory (stage </> ".nog")
+    _ <- publish stage (stage </> ".nog/state") initial repo
+    syncPath stage
+    renameDirectory stage dir
+  syncPath parentDir
+  pure repo
 
 updateWorkspace :: FilePath -> (Repo -> Result Repo) -> IO (Result Repo)
 updateWorkspace dir operation = withWorkspace dir $ \state r -> do

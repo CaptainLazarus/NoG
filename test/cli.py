@@ -1,0 +1,83 @@
+"""Run with stack exec -- python3 test/cli.py or with nog on PATH."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def nog(*args, cwd=None, ok=True):
+    proc = subprocess.run(
+        ["nog", *args], cwd=cwd or lab, capture_output=True, text=True,
+        env={**os.environ, "NOG_AUTHOR": "NoG Test"},
+    )
+    assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
+    return proc.stdout if ok else proc.stderr
+
+
+with TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    lab = base / "Research"
+    nog("init", "Research", cwd=base)
+    nog("init", "Parser")
+    nog("init", "Satellite")
+    parser = lab / "Parser"
+    src = parser / "source file"
+    sim = lab / "Satellite" / "sim"
+    src.write_bytes(bytes(range(256)))
+    sim.write_text("initial")
+    (lab / "notes").write_text("private")
+    (lab / "link").symlink_to(parser)
+    nog("add", "link/source file", ok=False)
+    nog("add", "Parser", "missing", ok=False)
+    assert "?  Parser/source file" in nog("status")
+    nog("add", "Parser", "Satellite/sim")
+    first = nog("commit", "-m", "initial").split()[-1]
+    assert first in nog("log", cwd=parser)
+    assert "?  notes" in nog("status")
+    src.write_text("edit")
+    sim.write_text("pending")
+    nog("commit", "-m", "parser only", cwd=parser)
+    assert "parser only" not in nog("-p", "Satellite", "log")
+    assert "M  Satellite/sim" in nog("status")
+    nog("checkout", first, ok=False)
+    nog("commit", "-m", "both")
+    nog("checkout", first)
+    assert src.read_bytes() == bytes(range(256))
+    nog("branch", "fork")
+    nog("switch", "main")
+    assert src.read_text() == "edit"
+    nog("-p", "Parser", "switch", "dev")
+    src.write_text("pinned")
+    nog("commit", "-m", "skip pins", ok=False)
+    nog("commit", "--all", "-m", "pins")
+    nog("inherit", cwd=parser)
+    assert src.read_text() == "edit"
+    nog("-p", "Parser", "rename", "Compiler")
+    nog("-p", "Compiler", "move", "Satellite")
+    nog("commit", "-m", "move")
+    child = "Satellite/Compiler"
+    nog("-p", child, "extract", "../copy")
+    nog("-p", child, "detach", "../copy", ok=False)
+    assert (lab / child / src.name).exists()
+    nog("-p", child, "detach", "../remote")
+    remote = base / "remote"
+    assert not (lab / child / src.name).exists()
+    (remote / src.name).write_text("remote edit")
+    nog("commit", "-m", "remote change", cwd=remote)
+    nog("-p", "Satellite", "attach", "../remote")
+    assert (lab / child / src.name).read_text() == "remote edit"
+    assert "remote change" in nog("log")
+    nog("add", "../remote/" + src.name, ok=False)
+    nog("add", ".nog/state", ok=False)
+    assert (lab / "notes").read_text() == "private"
+    empty = base / "empty"
+    empty.mkdir()
+    nog("init", cwd=empty)
+    (empty / "a").write_text("a")
+    nog("add", ".", cwd=empty)
+    nog("commit", "-m", "hello", cwd=empty)
+    (empty / "a").unlink()
+    nog("commit", "-m", "removed", cwd=empty)
+    nog("checkout", "1", cwd=empty)
+    assert (empty / "a").read_text() == "a"
+    print("CLI lifecycle passed")

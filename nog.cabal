@@ -38,3 +38,10 @@ test-suite model
     c-sources: test/sync.c
     ld-options: -Wl,--wrap=fsync
     cpp-options: -DTEST_FSYNC
+
+executable nog
+  import: defaults
+  hs-source-dirs: app
+  main-is: Main.hs
+  other-modules: Paths, Display
+  build-depends: nog

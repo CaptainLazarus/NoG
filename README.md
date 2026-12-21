@@ -1,13 +1,76 @@
 # NoG (Not Git)
 
-Phase 1 is a pure Haskell model of version control for nested projects.
-Phase 2 adds a binary codec and a POSIX filesystem workspace. The Git repository here tracks development of NoG itself.
+NoG is a local version control system for nested projects. Commit changes
+across a hierarchy, pin a child to its own branch, or develop a subtree
+independently and bring it back.
 
-See [Design decisions and handoff](DESIGN.md) for the model, tradeoffs and remaining work.
+## Try the CLI
 
-## Try it
+Run `stack install` in this repository to build and install `nog`. Make sure
+the directory printed by `stack path --local-bin` is on your PATH.
+Run `nog --help` for the command list. Try this outside any NoG workspace.
 
-Run `stack test` for the model and filesystem lifecycle checks and six QuickCheck properties.
+```bash
+nog init Research
+cd Research
+nog init Parser
+nog init CubeSat
+echo number > Parser/grammar
+echo 400 > CubeSat/orbit
+nog add Parser CubeSat
+nog commit -m "Create both projects"
+echo expression > Parser/grammar
+echo 450 > CubeSat/orbit
+nog -p Parser commit -m "Extend grammar"
+nog status
+nog commit -m "Raise orbit"
+nog log
+nog checkout 1
+cat CubeSat/orbit
+nog switch main
+```
+
+The first commit starts at the root. Inside a workspace, `nog init DIR`
+creates or promotes a nested project. Use `nog add` to track new files.
+It reads directories recursively and skips symlinks, metadata and nested
+repositories. There is no staging area. Further edits and deletions of
+tracked files are included automatically when you commit their project.
+`nog status` shows changes across the workspace. A question mark means
+untracked. Set `NOG_AUTHOR` to override the current OS username.
+
+Commands default to the nearest project containing your current directory.
+Use `nog -p PATH COMMAND` to select a project explicitly. Paths are relative
+to your current directory. `nog projects` lists mounts and branch selections.
+Use a full ID from `nog log` for checkout or just the number for a local
+commit. Checkout restores the whole workspace. Use `nog branch NAME` at the
+root to start work from that point.
+
+```bash
+nog -p Parser switch experiment
+nog projects
+nog -p Parser inherit
+nog -p Parser detach ../standalone
+cd ../standalone
+echo term > grammar
+nog commit -m "Add term"
+cd ../Research
+nog attach ../standalone
+```
+
+Use `nog -p Parser extract ../copy` to keep the original in place.
+Extract and detach require a fresh destination outside existing workspaces
+with an existing parent directory. Detach saves the copy before recording
+removal. If the parent update fails, inspect both workspaces before retrying.
+Attach keeps the source workspace. Transfers include tracked files only.
+
+Read the [filesystem limits](DESIGN.md#filesystem-workspaces) before using
+real projects. Git import and export are planned for Phase 4.
+
+## Library and tests
+
+Run `stack test` for the model, filesystem and recovery checks. Run
+`stack exec -- python3 test/cli.py` after building to exercise the executable
+in disposable workspaces.
 Run `stack ghci nog:lib` from this directory, then enter the following in GHCi.
 
 ```haskell
@@ -90,6 +153,5 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-A CLI and Git import/export
-are future work. Start conversion with one Git monorepo and compare snapshots
+Git import/export is future work. Start conversion with one Git monorepo and compare snapshots
 and commit ancestry. Separate exports, configurable policies and links come later.
