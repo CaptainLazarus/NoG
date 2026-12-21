@@ -14,14 +14,20 @@ type ProjectId = String
 type Branch = String
 type CommitId = (String, Int)
 type Result = Either String
+type FileSystem = Map (ProjectId, FilePath) String
+type ProjectTree = Map ProjectId Project
+type CommitGraph = Map CommitId Commit
+type BranchHeads = Map (ProjectId, Branch) Frame
+
+data Scope = Inherited | All deriving (Eq, Show, Generic)
 
 data Project = Project { parent :: Maybe ProjectId, name :: String }
   deriving (Eq, Show, Generic)
 
 -- Each project owns its local paths. Mounting a child changes no file keys.
 data Snapshot = Snapshot
-  { projects :: Map ProjectId Project
-  , files :: Map (ProjectId, FilePath) String
+  { projects :: ProjectTree
+  , files :: FileSystem
   } deriving (Eq, Show, Generic)
 
 data Frame = Frame { tree :: Snapshot, tips :: Map ProjectId CommitId }
@@ -35,11 +41,17 @@ data Commit = Commit
 
 data Repo = Repo
   { root :: ProjectId, workspace :: String, serial :: Int
-  , working :: Snapshot, base :: Frame, graph :: Map CommitId Commit
-  , branches :: Map (ProjectId, Branch) Frame
+  , working :: Snapshot, base :: Frame, graph :: CommitGraph
+  , branches :: BranchHeads
   , selections :: Map ProjectId Branch, detached :: Bool
   , updateSource :: Maybe Int
-  } deriving (Eq, Show, Generic)
+  } deriving (Show, Generic)
+
+-- A transient callback marker is not part of repository identity.
+instance Eq Repo where
+  a == b = root a == root b && workspace a == workspace b && serial a == serial b
+        && working a == working b && base a == base b && graph a == graph b
+        && branches a == branches b && selections a == selections b && detached a == detached b
 
 instance Binary Project
 instance Binary Snapshot
