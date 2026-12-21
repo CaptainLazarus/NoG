@@ -1,0 +1,19 @@
+import NoG
+import Data.Time (UTCTime)
+let t = read "2026-12-21 00:00:00 UTC" :: UTCTime
+let save p = commit p Inherited "Researcher" t
+initial <- either fail pure $ newRepo "lab" "r" "Research" >>= initProject "r" "p" "PwCC" >>= initProject "p" "a" "Parser" >>= initProject "p" "b" "Benchmarks" >>= initProject "r" "c" "CubeSat" >>= save "r" "Initial projects"
+shared <- either fail pure $ editFile "a" "Main.hs" (Just "parser") initial >>= editFile "c" "sim" (Just "satellite") >>= save "r" "Change two projects"
+history "p" shared
+history "c" shared
+moved <- either fail pure $ moveProject "a" "c" shared >>= save "r" "Move Parser"
+filesystem (working moved)
+past <- either fail pure $ checkout ("lab",2) moved
+filesystem (working past)
+experiment <- either fail pure $ branch "r" "trial" past >>= override "p" "dev" >>= switch "r" "release"
+map (active experiment) ["r","p","a","c"]
+(remaining,standalone) <- either fail pure $ detach "remote" "p" "Researcher" t shared
+revised <- either fail pure $ editFile "a" "Main.hs" (Just "new parser") standalone >>= save "p" "Improve parser"
+joined <- either fail pure $ attach "r" revised "Researcher" t remaining
+filesystem (working joined)
+history "p" joined
