@@ -1,6 +1,7 @@
 module Main where
 
 import NoG
+import Workspace (checkWorkspace)
 import NoG.Storage
 import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
@@ -119,6 +120,8 @@ properties =
 main :: IO ()
 main = do
   either fail pure checkModel
+  putStrLn "filesystem lifecycle and recovery"
+  checkWorkspace now
   forM_ properties $ \(labelText,prop) -> do
     putStrLn labelText
     result <- quickCheckWithResult stdArgs { maxSuccess = 200 } prop

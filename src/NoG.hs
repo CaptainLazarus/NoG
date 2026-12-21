@@ -4,7 +4,7 @@ module NoG
   , Project, parent, name, Snapshot, projects, files, Frame, tree, tips
   , Commit, origin, previous, changed, recorded, author, timestamp, message
   , Repo, root, workspace, serial, working, base, graph, branches, selections, detached
-  , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles
+  , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles, projectPaths
   , subtree, validate, commit, history, checkout, active, branch, switch, override, inherit
   , extract, detach, attach
   ) where
@@ -116,12 +116,16 @@ checked r = validate (root r) (working r) >> pure r
 localFiles :: Snapshot -> ProjectId -> Map FilePath String
 localFiles s p = M.fromList [(f,v) | ((q,f),v) <- M.toList (files s), p == q]
 
-filesystem :: Snapshot -> Map FilePath String
-filesystem s = M.fromList [(path p </> f,v) | ((p,f),v) <- M.toList (files s)]
+projectPaths :: Snapshot -> Map ProjectId FilePath
+projectPaths s = M.mapWithKey (\p _ -> path p) (projects s)
   where
     path p = case M.lookup p (projects s) of
       Just (Project (Just q) label) -> path q </> label
       _ -> ""
+
+filesystem :: Snapshot -> Map FilePath String
+filesystem s = M.fromList [(paths M.! p </> f,v) | ((p,f),v) <- M.toList (files s)]
+  where paths = projectPaths s
 
 editFile :: ProjectId -> FilePath -> Maybe String -> Repo -> Result Repo
 editFile p f value r = do

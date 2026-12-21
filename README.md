@@ -1,13 +1,13 @@
 # NoG (Not Git)
 
 Phase 1 is a pure Haskell model of version control for nested projects.
-Phase 2 adds a binary codec. Workspace operations still run in memory. The Git repository here tracks development of NoG itself.
+Phase 2 adds a binary codec and a POSIX filesystem workspace. The Git repository here tracks development of NoG itself.
 
 See [Design decisions and handoff](DESIGN.md) for the model, tradeoffs and remaining work.
 
 ## Try it
 
-Run `stack test` for the lifecycle checks and six QuickCheck properties.
+Run `stack test` for the model and filesystem lifecycle checks and six QuickCheck properties.
 Run `stack ghci nog:lib` from this directory, then enter the following in GHCi.
 
 ```haskell
@@ -21,6 +21,37 @@ The demo changes Parser and CubeSat in one commit, moves Parser, restores
 the earlier tree, switches branches with PwCC pinned, then develops PwCC
 independently and reattaches it. The last history contains two original
 lab commits and the parser edit from the remote workspace.
+
+## Disk workspace
+
+In `stack ghci nog:lib`, try this in a fresh temporary directory.
+
+```haskell
+import NoG
+import NoG.Workspace
+import System.Posix.Temp (mkdtemp)
+import Data.Time (getCurrentTime)
+dir <- mkdtemp "/tmp/nog-demo-"
+let run action = action >>= either fail pure
+_ <- run (initWorkspace dir "lab" "r" "Research")
+_ <- run (updateWorkspace dir (initProject "r" "p" "Parser"))
+writeFile (dir ++ "/Parser/code") "first"
+_ <- run (trackFile dir "p" "code")
+t <- getCurrentTime
+_ <- run (updateWorkspace dir (commit "r" All "Ada" t "initial"))
+writeFile (dir ++ "/Parser/code") "second"
+_ <- run (updateWorkspace dir (commit "p" Inherited "Ada" t "edit"))
+_ <- run (updateWorkspace dir (checkout ("lab",1)))
+readFile (dir ++ "/Parser/code")
+run (openWorkspace dir) >>= print . tips . base
+```
+
+Each operation opens and closes the workspace. Pass the operation itself
+to `updateWorkspace` so it runs on the latest tracked files. Use `trackFile`
+with a project ID and a project-relative path to adopt an existing file.
+New files stay untracked until adopted. You can also create files directly
+with `updateWorkspace dir (editFile "p" "new" (Just "content"))`.
+See [filesystem limits and recovery](DESIGN.md#filesystem-workspaces).
 
 ## Model
 
@@ -57,6 +88,6 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Disk persistence, real filesystem operations, a CLI and Git import/export
+A CLI and Git import/export
 are future work. Start conversion with one Git monorepo and compare snapshots
 and commit ancestry. Separate exports, configurable policies and links come later.

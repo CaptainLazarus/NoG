@@ -11,11 +11,12 @@ common defaults
 library
   import: defaults
   hs-source-dirs: src
-  exposed-modules: NoG, NoG.Storage
+  exposed-modules: NoG, NoG.Storage, NoG.Workspace
 
 test-suite model
   import: defaults
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
+  other-modules: Workspace
   build-depends: nog, QuickCheck

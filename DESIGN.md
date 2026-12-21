@@ -1,7 +1,6 @@
 # NoG design decisions
 
-This records the design agreed on 21–22 December 2026. The implementation
-baseline is `b82daa3`. “Planned” describes intended behavior. “Open” marks
+This records the design agreed on 21–22 December 2026. “Planned” describes intended behavior. “Open” marks
 choices that still need a decision.
 
 ## Purpose
@@ -108,11 +107,11 @@ pins and configuration syntax remain open. No names are reserved today.
    Either results, leaving prior values available on failure. The caller supplies
    identities and time. GHCi, lifecycle examples and six QuickCheck properties
    exercise the model. Run `stack test` and follow the [demo](README.md#try-it).
-2. **Phase 2 started.** [Storage](src/NoG/Storage.hs) encodes the entire Repo
-   with a NoG-v1 header and validates decoded state. Disk content currently
-   requires one byte per character. The codec rejects .git and .nog path
-   components. A codec round trip passes after reattachment. There is no
-   workspace reader, writer or file checkout yet.
+2. **Phase 2 complete for the filesystem milestone.** [Storage](src/NoG/Storage.hs)
+   encodes and validates NoG-v1 repositories. [Workspace](src/NoG/Workspace.hs)
+   persists operations and restores tracked files. The [disk tests](test/Workspace.hs)
+   cover reopening, byte equality, project moves, scoped edits, historical tips,
+   later history, collisions, lock contention, malformed state and recovery.
 3. **Phase 3 planned.** Expose tested operations through a CLI.
 4. **Phase 4 planned.** Import and export a single Git monorepo first.
    Emit commits in ancestry order, reconstruct snapshots and preserve authors,
@@ -123,13 +122,34 @@ pins and configuration syntax remain open. No names are reserved today.
 5. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
-The next milestone is a real filesystem round trip in a temporary directory.
-Initialize, record parent and child files, close and reopen, edit one child,
-commit it while a sibling has pending edits, then restore an earlier clean
-snapshot. Check byte equality, topology, tips and retained later history.
-Test failed writes, malformed state and protection of uncommitted or unrelated
-files. Disk layout, atomic recovery, locking, symlinks, executable bits, ignored
-files and automatic identity generation still need design choices.
+The next milestone is Phase 3. Start with the [disk example](README.md#disk-workspace)
+and expose that workflow through a CLI.
+
+## Filesystem workspaces
+
+The caller chooses a trusted workspace root and supplies identities and time.
+Only explicitly tracked files participate. NoG reads them on every operation,
+including edits and deletions outside NoG. Untracked files block colliding
+writes even if their bytes match. Project directories are created on demand.
+Empty directories can remain after moves, checkout or rollback. NoG rejects
+file/directory replacements, nested repositories along managed paths, symbolic
+links, multiply linked files, special files and executables. Contents use one
+character per byte. Permissions and timestamps are unversioned. Replacements
+use private temporary files. Ignore rules and automatic IDs remain open.
+
+Each operation takes an exclusive advisory lock on `.nog/lock`. Metadata-only
+changes replace `.nog/state` by rename. For tree changes, NoG saves the refreshed
+starting state and writes the target to `.nog/pending` before modifying files.
+Renaming pending to state commits the operation. On failure or the next open,
+NoG restores the previous bytes. If a changed path matches neither version,
+recovery stops and retains the journal. Save the external change elsewhere,
+restore that path to either known version and reopen to retry recovery.
+
+This protocol assumes cooperating writers on a local POSIX filesystem.
+Other applications can observe intermediate changes. Avoid concurrent edits
+during updates. There is no power-loss durability guarantee or protection
+against races with external path replacements. A killed process may leave
+temporary files. Operations span one workspace at a time.
 
 Keep implementation stages in separate tested commits and push them to
 `origin/main` as requested.
