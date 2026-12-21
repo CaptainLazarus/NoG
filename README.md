@@ -6,8 +6,15 @@ independently and bring it back.
 
 ## Try the CLI
 
-Run `stack install` in this repository to build and install `nog`. Make sure
-the directory printed by `stack path --local-bin` is on your PATH.
+On Omarchy or Arch Linux, run `./install.sh` as your normal user from this
+repository. It installs missing system dependencies, reuses Stack if present,
+and lets Stack fetch the project's compiler and libraries. It runs the Haskell
+tests and installs `nog` in `~/.local/bin`. Set `NOG_BIN_DIR` to choose another
+destination. Only system package installation needs elevated privileges.
+
+On other supported POSIX systems with Stack and build dependencies already
+installed, run `stack install --test`. Make sure the directory printed by
+`stack path --local-bin` is on your PATH.
 Run `nog --help` for the command list. Try this outside any NoG workspace.
 
 ```bash
