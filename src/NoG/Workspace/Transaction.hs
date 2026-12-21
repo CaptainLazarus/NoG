@@ -1,5 +1,5 @@
 module NoG.Workspace.Transaction
-  ( withWorkspace, publish, check, result ) where
+  ( withWorkspace, inspectWorkspace, publish, check, result ) where
 
 import Control.Exception (onException)
 import Control.Monad (forM_, unless, when)
@@ -48,6 +48,16 @@ refresh dir r = do
   check (validate (root r) current)
   pure r { working = current }
 
+-- Conversion must never acquire a write lock or recover the source.
+inspectWorkspace :: FilePath -> IO (Result Repo)
+inspectWorkspace dir = result $ do
+  let meta = dir </> ".nog"
+  exists <- directory meta
+  unless exists (fail "No NoG workspace")
+  pending <- regular (meta </> "pending")
+  when pending (fail "Open the source workspace to finish recovery before export")
+  load (meta </> "state") >>= refresh dir
+
 withWorkspace :: FilePath -> (FilePath -> Repo -> IO Repo) -> IO (Result Repo)
 withWorkspace dir action = result $ do
   let meta = dir </> ".nog"
@@ -71,7 +81,7 @@ withWorkspace dir action = result $ do
 compatible :: Repo -> Repo -> IO ()
 compatible r next =
   unless (root next == root r && workspace next == workspace r &&
-          graph r `M.isSubmapOf` graph next) (fail "Incompatible repository")
+          mergeParents r `M.isSubmapOf` mergeParents next && graph r `M.isSubmapOf` graph next) (fail "Incompatible repository")
 
 publish :: FilePath -> FilePath -> Repo -> Repo -> IO Repo
 publish dir state r next = do

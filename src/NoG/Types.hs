@@ -2,7 +2,7 @@
 module NoG.Types where
 
 import Control.Monad (unless)
-import Data.Binary (Binary(..))
+import Data.Binary (Binary(..), Get, Put)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import Data.Set (Set)
@@ -17,6 +17,7 @@ type Result = Either String
 type FileSystem = Map (ProjectId, FilePath) String
 type ProjectTree = Map ProjectId Project
 type CommitGraph = Map CommitId Commit
+type MergeParents = Map CommitId (ProjectId, [CommitId])
 type BranchHeads = Map (ProjectId, Branch) Frame
 
 data Scope = Inherited | All deriving (Eq, Show, Generic)
@@ -44,6 +45,7 @@ data Repo = Repo
   , working :: Snapshot, base :: Frame, graph :: CommitGraph
   , branches :: BranchHeads
   , selections :: Map ProjectId Branch, detached :: Bool
+  , mergeParents :: MergeParents
   , updateSource :: Maybe Int
   } deriving (Show, Generic)
 
@@ -51,6 +53,7 @@ data Repo = Repo
 instance Eq Repo where
   a == b = root a == root b && workspace a == workspace b && serial a == serial b
         && working a == working b && base a == base b && graph a == graph b
+        && mergeParents a == mergeParents b
         && branches a == branches b && selections a == selections b && detached a == detached b
 
 instance Binary Project
@@ -58,14 +61,23 @@ instance Binary Snapshot
 instance Binary Frame
 -- The update source only exists during a locked workspace callback.
 -- Keep the original v1 field order and never serialize that source.
+putV1 :: Repo -> Put
+putV1 r = do
+  put (root r, workspace r, serial r, working r, base r)
+  put (graph r, branches r, selections r, detached r)
+
+getV1 :: Get Repo
+getV1 = do
+  (p,ns,n,s,f) <- get
+  (g,bs,pins,d) <- get
+  pure (Repo p ns n s f g bs pins d M.empty Nothing)
+
 instance Binary Repo where
-  put r = do
-    put (root r, workspace r, serial r, working r, base r)
-    put (graph r, branches r, selections r, detached r)
+  put r = putV1 r >> put (mergeParents r)
   get = do
-    (p,ns,n,s,f) <- get
-    (g,bs,pins,d) <- get
-    pure (Repo p ns n s f g bs pins d Nothing)
+    r <- getV1
+    extra <- get
+    pure r { mergeParents = extra }
 
 instance Binary Commit where
   put c = put (origin c, previous c, changed c, recorded c, author c,

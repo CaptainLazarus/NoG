@@ -2,7 +2,7 @@ module NoG
   ( ProjectId, Branch, CommitId, Result, Scope(..)
   , Project, parent, name, Snapshot, projects, files, Frame, tree, tips
   , Commit, origin, previous, changed, recorded, author, timestamp, message
-  , Repo, root, workspace, serial, working, base, graph, branches, selections, detached
+  , Repo, root, workspace, serial, working, base, graph, mergeParents, branches, selections, detached
   , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles, projectPaths
   , subtree, validate, commit, history, checkout, active, branch, switch, override, inherit
   , extract, detach, attach

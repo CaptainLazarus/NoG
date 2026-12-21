@@ -1,7 +1,10 @@
 module NoG.Storage (encodeRepo, decodeRepo, validateRepo) where
 
 import Control.Monad (unless, forM_)
-import Data.Binary (encode, decodeOrFail)
+import Data.Binary (encode, get)
+import Data.Binary.Get (runGetOrFail)
+import Data.Binary.Put (runPut)
+import NoG.Types (putV1, getV1)
 import qualified Data.ByteString.Lazy as L
 import qualified Data.ByteString.Lazy.Char8 as C
 import NoG.CommitGraph (validateGraph, validateRefs)
@@ -11,16 +14,20 @@ import qualified Data.Set as S
 import NoG
 import NoG.Path (reserved)
 
-magic :: L.ByteString
-magic = C.pack "NoG-v1\n"
+v1, v2 :: L.ByteString
+v1 = C.pack "NoG-v1\n"
+v2 = C.pack "NoG-v2\n"
 
 encodeRepo :: Repo -> L.ByteString
-encodeRepo r = magic <> encode r
+encodeRepo r
+  | M.null (mergeParents r) = v1 <> runPut (putV1 r)
+  | otherwise = v2 <> encode r
 
 decodeRepo :: L.ByteString -> Result Repo
 decodeRepo bytes = do
-  unless (magic `L.isPrefixOf` bytes) (Left "Unknown NoG storage format")
-  case decodeOrFail (L.drop (L.length magic) bytes) of
+  let (header,body) = L.splitAt (L.length v1) bytes
+  unless (header == v1 || header == v2) (Left "Unknown NoG storage format")
+  case runGetOrFail (if header == v1 then getV1 else get) body of
     Right (rest,_,r) | L.null rest -> validateRepo r >> pure r
     _ -> Left "Malformed or incomplete NoG state"
 
@@ -40,7 +47,7 @@ validateRepo r = do
         check (M.keysSet (tips f) `S.isSubsetOf` M.keysSet (projects (tree f))) "Dangling project"
   snapshot (working r)
   validateSelections r
-  validateGraph nodes
+  validateGraph (mergeParents r) nodes
   check (not (null (workspace r)) && serial r >= 0 && serial r < maxBound) "Invalid workspace"
   if M.null nodes then check (M.null (projects (tree (base r))) && M.null (files (tree (base r)))
                            && M.null (tips (base r))) "Invalid initial frame"

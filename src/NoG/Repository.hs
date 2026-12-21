@@ -16,7 +16,7 @@ newRepo :: String -> ProjectId -> String -> Result Repo
 newRepo ns p label = do
   require (not (null ns)) "Empty workspace identifier"
   let r = Repo p ns 0 (Snapshot (M.singleton p (Project Nothing label)) M.empty)
-            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False Nothing
+            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False M.empty Nothing
   checked r
 
 checked :: Repo -> Result Repo
@@ -85,7 +85,7 @@ history :: ProjectId -> Repo -> Result [CommitId]
 history p r = do
   _ <- lookupE p (projects (working r))
   let ids = subtree (working r) p
-  pure (orderedHistory (graph r) (M.restrictKeys (tips (base r)) ids))
+  pure (orderedHistory (mergeParents r) (graph r) (M.restrictKeys (tips (base r)) ids))
 
 checkout :: CommitId -> Repo -> Result Repo
 checkout c r = do

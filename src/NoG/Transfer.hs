@@ -33,13 +33,15 @@ extract ns p r = do
       projectNode c = c { recorded = projectFrame (recorded c), previous = refs (previous c)
                         , changed = S.intersection ids (changed c) }
       nodes = M.mapKeys (mapping M.!) (M.map projectNode relevant)
+      extra = M.fromList [(mapping M.! k,(q,map (mapping M.!) ks))
+                         | (k,(q,ks)) <- M.toList (mergeParents r), S.member q ids]
       frame = projectFrame (base r)
       heads = M.map projectFrame (M.filterWithKey (\(q,_) _ -> S.member q ids) (branches r))
       b = active r p
   validate p (tree frame)
   mapM_ (validate p . tree . recorded) nodes
   pure (Repo p ns (M.size nodes) (tree frame) frame nodes (M.insert (p,b) frame heads)
-               (M.insert p b (M.restrictKeys (selections r) ids)) False Nothing)
+               (M.insert p b (M.restrictKeys (selections r) ids)) False extra Nothing)
   where s = working r
 
 -- Record a structural change even if the owner's own file contents are identical.
@@ -73,7 +75,7 @@ attach owner child who time r = do
         Just c -> M.findWithDefault k (q,origin c) known
         Nothing -> k
       refs = M.mapWithKey resolve
-      follows q = map (resolve q) . lineage (graph child) q
+      follows q = map (resolve q) . lineage (mergeParents child) (graph child) q
       compatible q = case M.lookup q (tips (base r)) of
         Nothing -> True
         Just k -> maybe False (elem k . follows q) (M.lookup q (tips (base child)))
@@ -98,18 +100,20 @@ attach owner child who time r = do
   require (M.null (M.intersection imported (graph r))) "Commit identity collision"
   mapM_ (validate (root r) . tree . recorded) imported
   let nodes = M.union imported (graph r)
-  heads <- foldM (mergeHead nodes) (branches r) (M.toList incoming)
+      extra = M.union (mergeParents r) (M.map (\(q,ks) -> (q,map (resolve q) ks))
+                 (M.restrictKeys (mergeParents child) (M.keysSet imported)))
+  heads <- foldM (mergeHead extra nodes) (branches r) (M.toList incoming)
   let childPins = if active child p == active r owner
                   then M.delete p (selections child) else selections child
-      joined = r { graph = nodes, branches = heads
+      joined = r { graph = nodes, mergeParents = extra, branches = heads
                  , selections = M.union childPins (selections r) }
   structure owner who time ("Attach " ++ p) frame joined
 
 -- A branch can advance through any descendant without moving the owner's
 -- own tip. Compare all of its project histories, ignoring unrelated siblings.
-mergeHead :: CommitGraph -> BranchHeads
+mergeHead :: MergeParents -> CommitGraph -> BranchHeads
           -> ((ProjectId,Branch),Frame) -> Result BranchHeads
-mergeHead nodes heads (key@(p,b),incoming) = case M.lookup key heads of
+mergeHead extra nodes heads (key@(p,b),incoming) = case M.lookup key heads of
   Nothing -> accept
   Just local
     | extends local incoming -> accept
@@ -119,4 +123,4 @@ mergeHead nodes heads (key@(p,b),incoming) = case M.lookup key heads of
     accept = Right (M.insert key incoming heads)
     extends older newer = all follows (M.toList (M.restrictKeys (tips older) (subtree (tree older) p)))
       where
-        follows (q,k) = maybe False (elem k . lineage nodes q) (M.lookup q (tips newer))
+        follows (q,k) = maybe False (elem k . lineage extra nodes q) (M.lookup q (tips newer))
