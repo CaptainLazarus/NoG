@@ -11,7 +11,18 @@ common defaults
 library
   import: defaults
   hs-source-dirs: src
-  other-modules: NoG.Types, NoG.FileSystem, NoG.ProjectTree, NoG.Snapshot, NoG.CommitGraph, NoG.Branch, NoG.Repository, NoG.Transfer
+  other-modules:
+    NoG.Types
+    NoG.FileSystem
+    NoG.ProjectTree
+    NoG.CommitGraph
+    NoG.Snapshot
+    NoG.Branch
+    NoG.Repository
+    NoG.Transfer
+    NoG.Workspace.Durability
+    NoG.Workspace.FileIO
+    NoG.Workspace.Transaction
   exposed-modules: NoG, NoG.Storage, NoG.Workspace
 
 test-suite model
