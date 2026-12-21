@@ -14,6 +14,18 @@ and currently hosts NoG's source. GitLab groups handle organization on a host.
 Git submodules pin separate histories. Neither alone supplies the shared
 commits and subtree operations we want.
 
+## Conversion policy
+
+Conversions are non-destructive and reversible by default. Discovery and
+dry runs are read-only. Imports and exports create independent copies in
+fresh destinations. Never rewrite the source, its working files or its
+metadata, and never overwrite an existing destination. Keep provenance
+with the copy. Verify a staged conversion before publishing it. On failure,
+discard only the staging area created for that operation. The original
+remains available even when formats cannot represent the same information.
+Report unsupported input explicitly. Destructive operations require a
+separate, deliberate choice.
+
 ## Three structures
 
 | Structure | What it records |
