@@ -1,6 +1,7 @@
 module Main where
 
 import NoG
+import NoG.Storage
 import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
 import qualified Data.Map.Strict as M
@@ -62,6 +63,7 @@ checkModel = do
   check "privacy" (all (M.notMember "c" . projects . tree . recorded) (graph child))
   updated <- put "a" "remote" child >>= save "a"
   joined <- attach "r" updated "Tester" now parentRepo
+  check "binary round trip" (decodeRepo (encodeRepo joined) == Right joined)
   check "attach" (M.lookup "PwCC/Parser/code" (filesystem (working joined)) == Just "remote")
   check "origins" (history "a" joined == Right [("local",1),("local",2),("remote",3)])
   check "reattach inherits" (active joined "p" == "main" && M.notMember "p" (selections joined))
