@@ -51,6 +51,8 @@ to `updateWorkspace` so it runs on the latest tracked files. Use `trackFile`
 with a project ID and a project-relative path to adopt an existing file.
 New files stay untracked until adopted. You can also create files directly
 with `updateWorkspace dir (editFile "p" "new" (Just "content"))`.
+NoG syncs files and directory changes before reporting success. If a sync
+fails after publication, reopen the workspace to check which state is visible.
 See [filesystem limits and recovery](DESIGN.md#filesystem-workspaces).
 
 ## Model

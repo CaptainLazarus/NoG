@@ -137,19 +137,42 @@ links, multiply linked files, special files and executables. Contents use one
 character per byte. Permissions and timestamps are unversioned. Replacements
 use private temporary files. Ignore rules and automatic IDs remain open.
 
-Each operation takes an exclusive advisory lock on `.nog/lock`. Metadata-only
-changes replace `.nog/state` by rename. For tree changes, NoG saves the refreshed
-starting state and writes the target to `.nog/pending` before modifying files.
-Renaming pending to state commits the operation. On failure or the next open,
-NoG restores the previous bytes. If a changed path matches neither version,
-recovery stops and retains the journal. Save the external change elsewhere,
-restore that path to either known version and reopen to retry recovery.
+### Durability and recovery
 
-This protocol assumes cooperating writers on a local POSIX filesystem.
-Other applications can observe intermediate changes. Avoid concurrent edits
-during updates. There is no power-loss durability guarantee or protection
-against races with external path replacements. A killed process may leave
-temporary files. Operations span one workspace at a time.
+Initialization builds the first state in a private staging directory and
+renames it to `.nog`. NoG syncs the workspace directory before reporting
+success. Subsequent operations take an exclusive advisory lock on `.nog/lock`.
+
+1. Before saving, NoG calls `fsync` on tracked files and their directories
+   to include edits and deletions made by other programs. This costs work
+   proportional to the tracked tree even for a scoped commit.
+2. To replace any file, NoG flushes and syncs a temporary file in the same
+   directory, renames it and syncs its parent. Metadata-only operations
+   replace `.nog/state` this way.
+3. For tree changes, NoG first persists the refreshed starting state and
+   the target in `.nog/pending`. It then applies file changes, syncing the
+   affected directory entries after creation, replacement and deletion.
+4. Renaming pending to state publishes the new repository. NoG acknowledges
+   success only after syncing `.nog`. If this last sync fails, the outcome
+   is uncertain. Reopen and inspect the state before retrying.
+
+If pending still exists on open, NoG restores the previous bytes and syncs
+the affected directories before removing pending and syncing `.nog`.
+Recovery can itself be interrupted and retried. If a changed path matches
+neither version, recovery stops and retains the journal. Save the external
+change elsewhere, restore that path to either known version and reopen.
+
+This assumes cooperating writers and a local filesystem and storage stack
+that honor file and directory `fsync` and atomic rename across crashes.
+Avoid concurrent external edits. Other applications can see intermediate
+changes. An interrupted process may leave temporary files or staging
+directories. Operations span one workspace at a time.
+
+On Linux, [fault tests](test/Durability.hs) terminate a child immediately
+before and after each sync and separately inject an I/O error at each call.
+They check the reopened repository and managed paths. Process termination
+leaves the kernel cache intact, so these tests cannot simulate loss of
+power to the storage device.
 
 Keep implementation stages in separate tested commits and push them to
 `origin/main` as requested.

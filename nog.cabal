@@ -20,3 +20,8 @@ test-suite model
   main-is: Main.hs
   other-modules: Workspace
   build-depends: nog, QuickCheck
+  if os(linux)
+    other-modules: Durability
+    c-sources: test/sync.c
+    ld-options: -Wl,--wrap=fsync
+    cpp-options: -DTEST_FSYNC

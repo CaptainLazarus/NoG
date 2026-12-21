@@ -1,7 +1,11 @@
+{-# LANGUAGE CPP #-}
 module Main where
 
 import NoG
 import Workspace (checkWorkspace)
+#ifdef TEST_FSYNC
+import Durability (checkDurability)
+#endif
 import NoG.Storage
 import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
@@ -122,6 +126,9 @@ main = do
   either fail pure checkModel
   putStrLn "filesystem lifecycle and recovery"
   checkWorkspace now
+#ifdef TEST_FSYNC
+  checkDurability now
+#endif
   forM_ properties $ \(labelText,prop) -> do
     putStrLn labelText
     result <- quickCheckWithResult stdArgs { maxSuccess = 200 } prop
