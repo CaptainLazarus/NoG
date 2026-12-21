@@ -1,6 +1,6 @@
 module NoG where
 
-import Control.Monad (unless)
+import Control.Monad (unless, foldM)
 import Data.List (isPrefixOf, tails)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
@@ -194,3 +194,51 @@ checkout c r = do
   clean r
   frame <- recorded <$> lookupE c (graph r)
   checked r { working = tree frame, base = frame, detached = True, selections = M.empty }
+
+-- Replace one mounted tree and its history pointers together.
+splice :: ProjectId -> Frame -> Frame -> Result Frame
+splice p src dst = do
+  _ <- lookupE p (projects (tree src))
+  let remove = subtree (tree dst) p
+      add = subtree (tree src) p
+      rest = outside remove (tree dst)
+  require (S.null (add `S.intersection` M.keysSet (projects rest))) "Project already mounted elsewhere"
+  pure (Frame (combine rest (select add (tree src)))
+       (M.union (M.withoutKeys (tips dst) remove) (M.restrictKeys (tips src) add)))
+
+branch :: ProjectId -> Branch -> Repo -> Result Repo
+branch p b r = do
+  require (M.notMember (p,b) (branches r)) "Branch exists"
+  switch p b r
+
+switch :: ProjectId -> Branch -> Repo -> Result Repo
+switch p b r = do
+  clean r
+  require (not (null b)) "Empty branch"
+  require (not (detached r) || p == root r) "Select a root branch first"
+  _ <- lookupE p (projects (working r))
+  let old = base r
+      target = M.findWithDefault old (p,b) (branches r)
+      pins = boundaries r p
+  initial <- splice p target old
+  restored <- foldM (\f q -> splice q old f) initial pins
+  let next = r { base = restored, working = tree restored, detached = False
+               , selections = M.insert p b (selections r) }
+      created = M.fromSet (const target) (S.map (\q -> (q,b)) (scopeOf next Inherited p))
+  checked next { branches = M.union (branches r) created }
+
+boundaries :: Repo -> ProjectId -> [ProjectId]
+boundaries r p = [q | q <- M.keys (selections r), q /= p,
+  Just owner <- [M.lookup q (projects (working r)) >>= parent],
+  S.member owner (scopeOf r Inherited p)]
+
+override :: ProjectId -> Branch -> Repo -> Result Repo
+override = switch
+
+inherit :: ProjectId -> Repo -> Result Repo
+inherit p r = do
+  t <- lookupE p (projects (working r))
+  owner <- maybe (Left "Root has no parent") Right (parent t)
+  let b = active r owner
+  restored <- switch p b r
+  pure restored { selections = M.delete p (selections restored) }
