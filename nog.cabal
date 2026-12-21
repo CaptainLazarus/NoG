@@ -1,0 +1,21 @@
+cabal-version: 2.4
+name: nog
+version: 0.1.0.0
+build-type: Simple
+
+common defaults
+  default-language: Haskell2010
+  ghc-options: -Wall
+  build-depends: base >=4.14 && <5, containers, time, filepath
+
+library
+  import: defaults
+  hs-source-dirs: src
+  exposed-modules: NoG
+
+test-suite model
+  import: defaults
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  build-depends: nog, QuickCheck
