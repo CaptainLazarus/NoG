@@ -127,3 +127,70 @@ renameProject p label = changeProject p (\t -> t { name = label })
 
 moveProject :: ProjectId -> ProjectId -> Repo -> Result Repo
 moveProject p owner = changeProject p (\t -> t { parent = Just owner })
+
+data Scope = Inherited | All deriving (Eq, Show)
+
+select :: Set ProjectId -> Snapshot -> Snapshot
+select ids s = Snapshot (M.restrictKeys (projects s) ids)
+                        (M.filterWithKey (\(p,_) _ -> S.member p ids) (files s))
+
+combine :: Snapshot -> Snapshot -> Snapshot
+combine a b = Snapshot (M.union (projects a) (projects b)) (M.union (files a) (files b))
+
+outside :: Set ProjectId -> Snapshot -> Snapshot
+outside ids s = select (M.keysSet (projects s) S.\\ ids) s
+
+active :: Repo -> ProjectId -> Branch
+active r p = case M.lookup p (selections r) of
+  Just b -> b
+  Nothing -> maybe "main" (active r) (M.lookup p (projects (working r)) >>= parent)
+
+scopeOf :: Repo -> Scope -> ProjectId -> Set ProjectId
+scopeOf r mode p = subtree s p S.\\ blocked
+  where
+    s = working r
+    blocked = S.unions [subtree s q | mode == Inherited, q <- M.keys (selections r),
+                        q /= p, S.member q (subtree s p)]
+
+ancestors :: Repo -> ProjectId -> [ProjectId]
+ancestors r p = p : if M.member p (selections r) then []
+  else maybe [] (ancestors r) (M.lookup p (projects (working r)) >>= parent)
+
+commit :: ProjectId -> Scope -> String -> UTCTime -> String -> Repo -> Result Repo
+commit p mode who time msg r = do
+  require (not (detached r)) "Create a branch before committing from checkout"
+  _ <- lookupE p (projects s)
+  require (not (S.null updates)) "No changes in scope"
+  validate (root r) snapshot
+  let cid = (workspace r, serial r + 1)
+      frame = Frame snapshot (M.union (M.fromSet (const cid) updates) (tips old))
+      node = Commit cid (tips old) updates frame who time msg
+      heads = M.fromList [((q,active r q),frame) | u <- S.toList updates, q <- ancestors r u]
+  pure r { serial = snd cid, base = frame, graph = M.insert cid node (graph r)
+         , branches = M.union heads (branches r) }
+  where
+    old = base r
+    s = working r
+    before = tree old
+    updates = S.filter (\q -> M.lookup q (projects s) /= M.lookup q (projects before)
+                         || localFiles s q /= localFiles before q) (scopeOf r mode p)
+    snapshot = combine (outside updates before) (select updates s)
+
+history :: ProjectId -> Repo -> Result [CommitId]
+history p r = do
+  _ <- lookupE p (projects (working r))
+  let follow q refs = case M.lookup q refs of
+        Nothing -> []
+        Just c -> c : follow q (previous (graph r M.! c))
+      reachable = S.fromList (concatMap (\q -> follow q (tips (base r))) ids)
+  pure (S.toList reachable)
+  where ids = S.toList (subtree (working r) p)
+
+clean :: Repo -> Result ()
+clean r = require (working r == tree (base r)) "Commit pending edits first"
+
+checkout :: CommitId -> Repo -> Result Repo
+checkout c r = do
+  clean r
+  frame <- recorded <$> lookupE c (graph r)
+  checked r { working = tree frame, base = frame, detached = True, selections = M.empty }
