@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.2`.
+Current release: `0.1.3`.
 
 ## Try the CLI
 
@@ -65,8 +65,9 @@ remain visible.
 
 `nog status` shows one line per project in the selected subtree. Each line
 counts only that project's own files. Use `nog status --details` (or `nog status -d`) to see paths.
-Status keeps a local metadata/content manifest in `.nog/manifest`, so repeated
+Status keeps a local metadata/digest manifest in `.nog/manifest`, so repeated
 checks can skip rereading files whose identity, size and timestamps are unchanged.
+The manifest contains no tracked-file payloads.
 
 ```text
 .  [main]  clean
