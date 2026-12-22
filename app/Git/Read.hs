@@ -210,6 +210,10 @@ readSource src rootId dir = do
   when (shallow == "true") (fail "Shallow history cannot be imported")
   hashes <- lines <$> (git dir ["rev-list","--reverse","--topo-order","--branches"] >>= decode)
   cache <- newIORef M.empty
-  revisions <- timed ("read commits " ++ dir) (mapM (readRevision cache dir) hashes)
+  -- Read the checked-out end of history first so the current files and recent
+  -- objects become available before older history is expanded. Assembly still
+  -- receives chronological revisions and therefore preserves parent order.
+  revisions <- timed ("read commits " ++ dir)
+    (reverse <$> mapM (readRevision cache dir) (reverse hashes))
   p <- if dir == src then pure rootId else fresh
   pure (Source p (if dir == src then "" else makeRelative src dir) b heads revisions,edits)
