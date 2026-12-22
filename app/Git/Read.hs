@@ -145,6 +145,16 @@ treeEntries dir h = do
 
 type BlobCache = IORef (M.Map String String)
 
+showProgress :: String -> Int -> Int -> IO ()
+showProgress label done total = do
+  let width = 32
+      filled = if total <= 0 then width else min width (done * width `div` total)
+      bar = replicate filled '#' ++ replicate (width - filled) '-'
+      percent = if total <= 0 then 100 else done * 100 `div` total
+  putStr ("\r" ++ label ++ " [" ++ bar ++ "] " ++ show percent ++ "% (" ++ show done ++ "/" ++ show total ++ ")")
+  hFlush stdout
+  when (done >= total) (putStrLn "")
+
 catFileBatch :: FilePath -> [String] -> IO (M.Map String String)
 catFileBatch _ [] = pure M.empty
 catFileBatch dir oids = do
@@ -216,8 +226,7 @@ readSource src rootId dir = do
   -- receives chronological revisions and therefore preserves parent order.
   revisions <- timed ("read commits " ++ dir)
     (reverse <$> forM (zip [1 :: Int ..] (reverse hashes)) (\(n,h) -> do
-      when (n == 1 || n == length hashes || n `mod` 10 == 0)
-        (putStrLn ("  Read " ++ show n ++ "/" ++ show (length hashes) ++ " commits"))
+      showProgress ("  Reading history") n (length hashes)
       readRevision cache dir h))
   putStrLn ("Finished reading history from " ++ dir)
   p <- if dir == src then pure rootId else fresh

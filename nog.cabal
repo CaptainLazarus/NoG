@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name: nog
-version: 0.1.0.18
+version: 0.1.0.19
 build-type: Simple
 
 common defaults

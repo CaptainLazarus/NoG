@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.0.18`.
+Current release: `0.1.0.19`.
 
 ## Try the CLI
 
