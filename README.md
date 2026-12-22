@@ -16,6 +16,8 @@ On other supported POSIX systems with Stack and build dependencies already
 installed, run `stack install --test`. Make sure the directory printed by
 `stack path --local-bin` is on your PATH.
 Run `nog --help` for the command list. Try this outside any NoG workspace.
+Every command has focused help, for example `nog import --help` and
+`nog export git --help`.
 
 ```bash
 nog init Research
@@ -98,9 +100,11 @@ times, messages, executable modes and file bytes. Staged and unstaged edits
 and deletions are carried into the pending NoG workspace; untracked, ignored
 and ordinary files outside repositories stay in the source. Import stops for
 shallow history, missing local HEAD, non-UTF-8 names or messages, and
-unsupported Git entries including symlinks and submodules. Files are read as
-raw bytes without running checkout filters. Blob reads use Git's batch API;
-conversion still stores complete NoG snapshots for each commit.
+unsupported Git entries such as symlinks. Git submodules (`160000` gitlinks)
+are skipped during discovery and import; their separate repositories remain
+outside the NoG workspace. Files are read as raw bytes without running
+checkout filters. Blob reads use Git's batch API; conversion still stores
+complete NoG snapshots for each commit.
 
 **Reversing a conversion.** Keep using the untouched source to undo a
 conversion. The output is independent. For each imported project,

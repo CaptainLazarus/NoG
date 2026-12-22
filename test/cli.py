@@ -16,6 +16,15 @@ def nog(*args, cwd=None, ok=True):
 
 with TemporaryDirectory() as tmp:
     base = Path(tmp)
+    import_help = nog("import", "--help", cwd=base)
+    assert "--recursive" in import_help and "--output DIR" in import_help
+    assert "160000" in import_help
+    export_help = nog("export", "git", "--help", cwd=base)
+    assert "--separate" in export_help and "--depth N" in export_help
+    for command in ["discover", "init", "add", "status", "projects", "commit",
+                    "log", "checkout", "branch", "switch", "inherit", "rename",
+                    "move", "extract", "detach", "attach"]:
+        assert "Usage: nog " + command in nog(command, "--help", cwd=base)
     lab = base / "Research"
     nog("init", "Research", cwd=base)
     nog("init", "Parser")

@@ -48,6 +48,56 @@ usage = unlines
   , "New files need add. Later edits and deletions are picked up automatically."
   ]
 
+commandUsage :: String -> String
+commandUsage command = case command of
+  "discover" -> unlines
+    [ "Usage: nog discover DIR"
+    , "Find Git worktrees recursively and report their branches and pending edits."
+    , "This command is read-only. Git submodules are reported as skipped."
+    ]
+  "import" -> importHelp
+  "export" -> exportHelp
+  "init" -> "Usage: nog init [DIR]\nCreate a NoG workspace or nested project.\n"
+  "add" -> "Usage: nog add PATH...\nTrack files or directories recursively.\n"
+  "status" -> "Usage: nog status\nShow tracked changes and untracked files in the selected project scope.\n"
+  "projects" -> "Usage: nog projects\nList project paths, branches, and pins.\n"
+  "commit" -> "Usage: nog commit [--all] -m MESSAGE\nCommit this project, optionally including pinned children.\n"
+  "log" -> "Usage: nog log\nShow the selected project's history.\n"
+  "checkout" -> "Usage: nog checkout ID\nRestore a whole snapshot by commit ID.\n"
+  "branch" -> "Usage: nog branch [NAME]\nList branches, or create and switch to NAME.\n"
+  "switch" -> "Usage: nog switch NAME\nSwitch or create a branch, pinning a child when applicable.\n"
+  "inherit" -> "Usage: nog inherit\nResume inheriting the parent project's branch.\n"
+  "rename" -> "Usage: nog rename NAME\nRename the selected child project.\n"
+  "move" -> "Usage: nog move PARENT\nMove the selected child project under PARENT.\n"
+  "extract" -> "Usage: nog extract DEST\nCopy the selected subtree to a fresh workspace.\n"
+  "detach" -> "Usage: nog detach DEST\nExport the selected child and record its removal here.\n"
+  "attach" -> "Usage: nog attach SOURCE\nMount a clean independent workspace as the selected child.\n"
+  _ -> usage
+
+importHelp :: String
+importHelp = unlines
+  [ "Usage: nog import git DIR [--recursive] (--dry-run | --output NEW_DIR)"
+  , "Import one Git worktree, or discover nested worktrees with --recursive."
+  , "  --recursive       include Git repositories below DIR"
+  , "  --dry-run         inspect and validate without creating output"
+  , "  --output DIR      create a fresh NoG workspace at DIR"
+  , "Git submodules (mode 160000) are skipped and remain separate repositories."
+  ]
+
+exportHelp :: String
+exportHelp = unlines
+  [ "Usage: nog export git DIR [--separate] [--depth N | --all] [--root]"
+  , "       (--dry-run | --output NEW_DIR)"
+  , "Export a clean NoG workspace as one Git repository."
+  , "  --separate        create one Git repository per selected project"
+  , "  --depth N         with --separate, include descendant levels (default 1)"
+  , "  --all             with --separate, include all descendants"
+  , "  --root            with --separate, include the anchor project itself"
+  , "  --dry-run         validate without creating output"
+  , "  --output DIR      publish into a fresh destination directory"
+  , "The separate-export anchor is the project containing the invocation directory."
+  ]
+
 main :: IO ()
 main = catchIOError (getArgs >>= dispatch) $ \e ->
   problem (if isUserError e then ioeGetErrorString e else show e)
@@ -65,7 +115,13 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.5"
+dispatch ["--version"] = putStrLn "nog 0.1.0.6"
+dispatch [command,"--help"] = putStr (commandUsage command)
+dispatch [command,"-h"] = putStr (commandUsage command)
+dispatch [command,"git","--help"] | command `elem` ["import","export"] =
+  putStr (commandUsage command)
+dispatch [command,"git","-h"] | command `elem` ["import","export"] =
+  putStr (commandUsage command)
 dispatch ["discover",dir] = discoverGit dir
 dispatch ("import":"git":dir:opts) = convert True dir opts
 dispatch ("export":"git":dir:opts) = convert False dir opts
