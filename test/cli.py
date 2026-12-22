@@ -69,6 +69,15 @@ with TemporaryDirectory() as tmp:
     ]
     manifest = (lab / ".nog" / "manifest").read_bytes()
     assert b"root edit" not in manifest and b"pending" not in manifest
+    (lab / ".nog" / "manifest").write_bytes(b"corrupt cache")
+    assert "M  root file" in nog("status", "--details")
+    commands = [subprocess.Popen(
+        ["nog", "status", "--porcelain"], cwd=lab, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True,
+        env={**os.environ, "NOG_AUTHOR": "NoG Test"}) for _ in range(2)]
+    results = [proc.communicate() for proc in commands]
+    assert all(proc.returncode == 0 for proc in commands)
+    assert results[0][0] == results[1][0]
     assert nog("-p", "Parser", "status", "--porcelain") == "M  Parser/source file\n"
     root_status = nog("status", "--details")
     assert "M  root file" in root_status

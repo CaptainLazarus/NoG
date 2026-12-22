@@ -1,4 +1,7 @@
 """Git-to-NoG conversion scenarios."""
+import os
+import resource
+import subprocess
 from git_support import call, seed, seed_branches, snapshot
 
 
@@ -87,5 +90,25 @@ def run(base):
     assert {p.name for p in copied.iterdir() if p.name != ".nog"} == set(expected)
     for name, contents in expected.items():
         assert (copied / name).read_bytes() == contents, name
+
+    # Keep a realistic history-memory guard. Each commit has a distinct 1 MiB
+    # blob, which catches accidental boxed-string or whole-history duplication.
+    history = base / "large-history"
+    history.mkdir()
+    call(history, "git", "init", "-b", "main")
+    for i in range(80):
+        (history / "payload").write_bytes(bytes([i]) * (1024 * 1024))
+        (history / "counter").write_text(str(i))
+        call(history, "git", "add", ".")
+        call(history, "git", "commit", "-m", f"revision {i}")
+    def memory_limit():
+        limit = 900 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    timed = subprocess.run(
+        ["nog", "import", "git", "large-history", "--output", "large-history-copy"],
+        cwd=base, capture_output=True, text=True, preexec_fn=memory_limit,
+        env={**os.environ, "NOG_AUTHOR": "NoG Test"}, timeout=120)
+    assert timed.returncode == 0, (timed.stdout, timed.stderr)
+    assert (base / "large-history-copy/.nog/state").stat().st_size < 140 * 1024 * 1024
 
     return src, copy
