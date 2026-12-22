@@ -1,4 +1,4 @@
-module Display (StatusMode(..), status, addSummary, projectsView, logView, branchView, commitId, location) where
+module Display (StatusMode(..), status, statusWithChanges, addSummary, projectsView, logView, branchView, commitId, location) where
 
 import Control.Monad (forM_, when)
 import Data.List (intercalate, sortOn)
@@ -50,7 +50,11 @@ addSummary entries = "Tracked " ++ count (length entries) "file" ++ " across " +
 data StatusMode = Summary | Details | Porcelain
 
 status :: StatusMode -> FilePath -> Repo -> ProjectId -> IO ()
-status mode dir r p = do
+status mode dir r p = statusWithChanges mode dir r p S.empty
+
+statusWithChanges :: StatusMode -> FilePath -> Repo -> ProjectId
+                  -> S.Set (ProjectId,FilePath) -> IO ()
+statusWithChanges mode dir r p dirty = do
   let before = tree (base r)
       after = working r
       ids = subtree after p
@@ -68,7 +72,8 @@ status mode dir r p = do
       new = files after
       tracked = [(q,flag,paths M.! q </> f)
                 | key@(q,f) <- S.toList (M.keysSet old <> M.keysSet new), S.member q ids
-                , let a = M.lookup key old, let b = M.lookup key new, a /= b
+                , let a = M.lookup key old, let b = M.lookup key new
+                , S.member key dirty || a /= b
                 , let flag = case (a,b) of
                         (Nothing,_) -> 'A'
                         (_,Nothing) -> 'D'

@@ -1,16 +1,18 @@
 {-# LANGUAGE DeriveGeneric #-}
 module NoG.Workspace.FileIO
-  ( FileFingerprint, status, regular, directory, walk, readLocal
+  ( FileFingerprint, Manifest(..), contentDigest, status, regular, directory, walk, readLocal
   , fileFingerprint, readManifest, writeManifest, syncTracked, syncDirectories ) where
 
 import Control.Monad (forM_, when, unless)
 import Data.Binary (Binary, get, put)
 import Data.Binary.Get (runGetOrFail)
 import Data.Binary.Put (runPut)
+import Data.Bits (xor)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as L
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Data.Word (Word64)
 import GHC.Generics (Generic)
 import NoG (Snapshot, filesystem, projectPaths)
 import NoG.Workspace.Durability
@@ -30,6 +32,16 @@ data FileFingerprint = FileFingerprint Integer Integer Integer Integer Integer
 
 instance Binary FileFingerprint
 
+data Manifest = Manifest Int (M.Map FilePath (Maybe FileFingerprint, Maybe Word64))
+  deriving (Eq, Generic)
+
+instance Binary Manifest
+
+contentDigest :: B.ByteString -> Word64
+contentDigest = B.foldl' step 14695981039346656037
+  where
+    step hash byte = (hash `xor` fromIntegral byte) * 1099511628211
+
 fileFingerprint :: FilePath -> FilePath -> IO (Maybe FileFingerprint)
 fileFingerprint dir path = do
   entry <- status (dir </> path)
@@ -42,16 +54,16 @@ fileFingerprint dir path = do
              (round (statusChangeTimeHiRes st * 1000000000)))
     _ -> Nothing
 
-readManifest :: FilePath -> IO (M.Map FilePath (FileFingerprint, B.ByteString))
+readManifest :: FilePath -> IO (Maybe Manifest)
 readManifest path = do
   exists <- doesFileExist path
-  if not exists then pure M.empty else do
+  if not exists then pure Nothing else do
     bytes <- B.readFile path
     pure $ case runGetOrFail get (L.fromStrict bytes) of
-      Right (rest,_,value) | L.null rest -> value
-      _ -> M.empty
+      Right (rest,_,value) | L.null rest -> Just value
+      _ -> Nothing
 
-writeManifest :: FilePath -> M.Map FilePath (FileFingerprint, B.ByteString) -> IO ()
+writeManifest :: FilePath -> Manifest -> IO ()
 writeManifest path value = atomicWrite path (runPut (put value))
 
 directory :: FilePath -> IO Bool

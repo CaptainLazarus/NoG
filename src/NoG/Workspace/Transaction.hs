@@ -1,5 +1,5 @@
 module NoG.Workspace.Transaction
-  ( withWorkspace, inspectWorkspace, inspectWorkspaceCached, publish, check, result ) where
+  ( withWorkspace, inspectWorkspace, inspectWorkspaceStatus, publish, check, result ) where
 
 import Control.Exception (onException)
 import Control.Monad (forM_, unless, when)
@@ -32,13 +32,13 @@ load path = do
 -- Include missing tracked files from the base so recreating a deleted sibling
 -- after a scoped commit is visible on the next open.
 refresh :: FilePath -> Repo -> IO Repo
-refresh = refreshWith False
+refresh dir r = fst <$> refreshObserved False dir r
 
-refreshCached :: FilePath -> Repo -> IO Repo
-refreshCached = refreshWith True
+refreshStatus :: FilePath -> Repo -> IO (Repo, S.Set (ProjectId,FilePath))
+refreshStatus = refreshObserved True
 
-refreshWith :: Bool -> FilePath -> Repo -> IO Repo
-refreshWith useCache dir r = do
+refreshObserved :: Bool -> FilePath -> Repo -> IO (Repo, S.Set (ProjectId,FilePath))
+refreshObserved useCache dir r = do
   let s = working r
       paths = projectPaths s
       old = tree (base r)
@@ -49,25 +49,38 @@ refreshWith useCache dir r = do
       tracked = M.keysSet (files s) <> S.filter unchanged (M.keysSet (files old))
   let manifestPath = dir </> ".nog" </> "manifest"
   existingManifest <- readManifest manifestPath
-  let cached = if useCache then existingManifest else M.empty
+  let cached = case (useCache, existingManifest) of
+        (True, Just (Manifest serial' entries)) | serial' == serial r -> entries
+        _ -> M.empty
   mapM_ (walk dir False) paths
   let readOne (p,f) _ = do
         let path = paths M.! p </> f
         fingerprint <- fileFingerprint dir path
-        case (M.lookup path cached, fingerprint) of
-          (Just (priorFingerprint, value), Just now)
-            | now == priorFingerprint -> pure (Just value, Just now)
+        let key = (p,f)
+            stateValue = M.lookup key (files s)
+        case M.lookup path cached of
+          Just (priorFingerprint, priorDigest)
+            | fingerprint == priorFingerprint -> do
+                let value = case priorDigest of
+                      Nothing -> Nothing
+                      Just _ -> stateValue
+                    dirty = case priorDigest of
+                      Nothing -> False
+                      Just digest -> maybe True ((/= digest) . contentDigest) stateValue
+                pure (value, fingerprint, dirty, priorDigest)
           _ -> do
             value <- readLocal dir path
-            pure (value, fingerprint)
+            pure (value, fingerprint, value /= stateValue, contentDigest <$> value)
   contents <- M.traverseWithKey readOne (M.fromSet (const ()) tracked)
-  let current = s { files = M.mapMaybe fst contents }
-      manifest = M.fromList
-        [ (paths M.! p </> f, (fingerprint, value))
-        | ((p,f),(Just value,Just fingerprint)) <- M.toList contents ]
+  let current = s { files = M.mapMaybe (\(value,_,_,_) -> value) contents }
+      dirty = S.fromList [ key | (key,(_,_,isDirty,_)) <- M.toList contents, isDirty ]
+      entries = M.fromList
+        [ (paths M.! p </> f, (fingerprint, digest))
+        | ((p,f),(_,fingerprint,_,digest)) <- M.toList contents ]
+      manifest = Manifest (serial r) entries
   check (validate (root r) current)
-  when (manifest /= existingManifest) (writeManifest manifestPath manifest)
-  pure r { working = current }
+  when (Just manifest /= existingManifest) (writeManifest manifestPath manifest)
+  pure (r { working = current }, dirty)
 
 -- Conversion must never acquire a write lock or recover the source.
 inspectWorkspace :: FilePath -> IO (Result Repo)
@@ -79,14 +92,14 @@ inspectWorkspace dir = result $ do
   when pending (fail "Open the source workspace to finish recovery before export")
   load (meta </> "state") >>= refresh dir
 
-inspectWorkspaceCached :: FilePath -> IO (Result Repo)
-inspectWorkspaceCached dir = result $ do
+inspectWorkspaceStatus :: FilePath -> IO (Result (Repo, S.Set (ProjectId,FilePath)))
+inspectWorkspaceStatus dir = result $ do
   let meta = dir </> ".nog"
   exists <- directory meta
   unless exists (fail "No NoG workspace")
   pending <- regular (meta </> "pending")
   when pending (fail "Open the source workspace to finish recovery before export")
-  load (meta </> "state") >>= refreshCached dir
+  load (meta </> "state") >>= refreshStatus dir
 
 withWorkspace :: FilePath -> (FilePath -> Repo -> IO Repo) -> IO (Result Repo)
 withWorkspace dir action = result $ do

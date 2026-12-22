@@ -186,7 +186,11 @@ workspaceCommand target args = do
         ["status", "--porcelain"] -> True
         ["status", "-P"] -> True
         _ -> False
-  r <- (if statusCommand then inspectWorkspaceCached dir else openWorkspace dir) >>= run
+  (r, dirty) <- if statusCommand
+    then inspectWorkspaceStatus dir >>= run
+    else do
+      repo <- openWorkspace dir >>= run
+      pure (repo, S.empty)
   p <- case target of
     Nothing -> fst . owner r <$> relative dir cwd
     Just path -> relative dir path >>= project r
@@ -206,11 +210,11 @@ workspaceCommand target args = do
         putStrLn ("Exported to " ++ out)
         when remove (update (fmap fst . detach ns p who now) >>= saved)
   case args of
-    ["status"] -> status Summary dir r p
-    ["status","--details"] -> status Details dir r p
-    ["status","-d"] -> status Details dir r p
-    ["status","--porcelain"] -> status Porcelain dir r p
-    ["status","-P"] -> status Porcelain dir r p
+    ["status"] -> statusWithChanges Summary dir r p dirty
+    ["status","--details"] -> statusWithChanges Details dir r p dirty
+    ["status","-d"] -> statusWithChanges Details dir r p dirty
+    ["status","--porcelain"] -> statusWithChanges Porcelain dir r p dirty
+    ["status","-P"] -> statusWithChanges Porcelain dir r p dirty
     "status":_ -> problem (commandUsage "status")
     ["projects"] -> projectsView r
     "add":opts -> do

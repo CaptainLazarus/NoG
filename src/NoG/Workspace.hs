@@ -1,5 +1,5 @@
 module NoG.Workspace
-  ( initWorkspace, openWorkspace, inspectWorkspace, inspectWorkspaceCached, trackFile, trackFiles, updateWorkspace, exportWorkspace, publishCopy, atomicWrite ) where
+  ( initWorkspace, openWorkspace, inspectWorkspace, inspectWorkspaceStatus, trackFile, trackFiles, updateWorkspace, exportWorkspace, publishCopy, atomicWrite ) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM_, unless)

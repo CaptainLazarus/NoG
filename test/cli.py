@@ -67,6 +67,8 @@ with TemporaryDirectory() as tmp:
         "Parser  [main]  1 modified",
         "Satellite  [main]  1 modified",
     ]
+    manifest = (lab / ".nog" / "manifest").read_bytes()
+    assert b"root edit" not in manifest and b"pending" not in manifest
     assert nog("-p", "Parser", "status", "--porcelain") == "M  Parser/source file\n"
     root_status = nog("status", "--details")
     assert "M  root file" in root_status
