@@ -20,6 +20,7 @@ import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Process
 import Text.Read (readMaybe)
 import Git.Process (command, git, decode, line)
+import Timing (timed)
 
 findRepos :: Bool -> FilePath -> IO [FilePath]
 findRepos = findRepos'
@@ -188,13 +189,13 @@ readRevision cache dir h = do
 
 readSource :: FilePath -> ProjectId -> FilePath -> IO (Source,Edits)
 readSource src rootId dir = do
-  (b,heads,staged,edits) <- inspect dir
+  (b,heads,staged,edits) <- timed ("inspect " ++ dir) (inspect dir)
   when staged (putStrLn ("Including staged and unstaged working-tree edits from " ++ dir))
   unless (b `elem` map fst heads) (fail ("A checked-out local branch with commits is required in " ++ dir))
   shallow <- line dir ["rev-parse","--is-shallow-repository"]
   when (shallow == "true") (fail "Shallow history cannot be imported")
   hashes <- lines <$> (git dir ["rev-list","--reverse","--topo-order","--branches"] >>= decode)
   cache <- newIORef M.empty
-  revisions <- mapM (readRevision cache dir) hashes
+  revisions <- timed ("read commits " ++ dir) (mapM (readRevision cache dir) hashes)
   p <- if dir == src then pure rootId else fresh
   pure (Source p (if dir == src then "" else makeRelative src dir) b heads revisions,edits)

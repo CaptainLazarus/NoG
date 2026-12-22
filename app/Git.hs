@@ -21,6 +21,7 @@ import Text.Read (readMaybe)
 import Git.Metadata
 import Git.Process (command, git, decode, encode, line)
 import Git.Read (findRepos, localRefs, discoverGit, treeEntries, readTree, readSource)
+import Timing (timed)
 
 convert :: Bool -> FilePath -> [String] -> IO ()
 convert importing path args = do
@@ -56,25 +57,25 @@ convert importing path args = do
         Just out | not dry -> publishCopy out action >> putStrLn ("Created " ++ out)
         _ -> putStrLn "Dry run complete. No files written."
   if importing then do
-    dirs <- findRepos recursive src
+    dirs <- timed "discover" (findRepos recursive src)
     when (null dirs) (fail "No Git repositories found. Try --recursive on a parent directory.")
     ns <- fresh
     top <- fresh
     now <- getCurrentTime
-    inputs <- mapM (readSource src top) dirs
+    inputs <- timed "read Git histories" (mapM (readSource src top) dirs)
     let sources = map fst inputs
         edits = [(p,f,v) | (Source p _ _ _ _,changes) <- inputs, (f,v) <- changes]
         applyEdits initial = foldM (\acc (p,f,v) -> editFile p f v acc) initial edits
-    r <- either fail pure (assemble ns top (takeFileName src) now sources)
+    r <- timed "assemble NoG history" (either fail pure (assemble ns top (takeFileName src) now sources))
     pending <- either fail pure (applyEdits r)
     putStrLn ("Importing history and tracked files from " ++ show (length dirs) ++ " Git repositories. Untracked and ignored files stay in the source.")
     finish $ \out -> do
       importCopy r (zip dirs sources) out
       unless (null edits) (void (updateWorkspace out applyEdits >>= either fail pure))
-      checked <- inspectWorkspace out >>= either fail pure
+      checked <- timed "verify imported workspace" (inspectWorkspace out >>= either fail pure)
       unless (checked == pending) (fail "Imported state or files failed verification")
   else do
-    r <- inspectWorkspace src >>= either fail pure
+    r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
     if separate
       then exportSeparate src r (fromMaybe 1 depth) includeRoot includeAll finish
       else exportGit src r finish
@@ -106,12 +107,13 @@ importCopy r inputs out = do
     writeFile (meta </> p <.> "source") (show (dir,rel,b,heads) ++ "\n")
 
 exportGit :: FilePath -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGit src r finish = exportGitWithModes src r r finish
+exportGit src r finish = timed "export Git repository" (exportGitWithModes src r r finish)
 
 -- Export a project projection while resolving executable bits against the
 -- original mounted workspace paths.
 exportGitProjection :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGitProjection src source projected finish = exportGitWithModes src projected source finish
+exportGitProjection src source projected finish =
+  timed ("export Git project " ++ root projected) (exportGitWithModes src projected source finish)
 
 exportGitWithModes :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
 exportGitWithModes src r modeSource finish = do
