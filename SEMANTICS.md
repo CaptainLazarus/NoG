@@ -149,3 +149,18 @@ must report that the scope is too shallow. Separate exports remain fresh,
 copy-based outputs, and project boundaries, branch pins, and shared origins
 are recorded in an export manifest because ordinary Git repositories do not
 encode them.
+
+Separate export must remain suitable for a later Git-to-NoG update path:
+
+- Every output repository records the stable NoG workspace ID and project ID.
+- Every projected Git commit maps to its NoG origin commit and project.
+- A NoG commit projected into several repositories keeps one shared origin ID;
+  the Git commits may have different hashes because their trees differ.
+- Project-local parent mappings and branch names are preserved. Histories are
+  never squashed or rebased during projection.
+- The manifest records project paths, parent relationships, selected branches,
+  projection version, and source ref provenance.
+- A finite export scope that would omit a project or history fails rather than
+  producing a result that cannot later be reconciled.
+- A future import of a manifest-bearing export must recognize existing origins,
+  avoid duplicating known commits, and report divergent edits explicitly.

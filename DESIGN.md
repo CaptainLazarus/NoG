@@ -187,7 +187,9 @@ pins and configuration syntax remain open. No names are reserved today.
 Separate export scope is defined by the semantic contract: `--depth N` defaults
 to direct children (`N = 1`), `--root` includes the anchor project, and `--all`
 selects every descendant. The anchor comes from the selected project context
-or an explicit project path.
+or an explicit project path. Separate exports must also retain stable NoG
+identities, origin mappings, branch names, parent relationships, and a
+projection manifest so a later Git-to-NoG update can reconcile histories.
 
 Phase 4 conversion now preserves executable modes, includes staged and
 unstaged working-tree edits, exports mixed project tips through synthetic
