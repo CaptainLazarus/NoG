@@ -7,14 +7,14 @@ def run(base):
     src = base / "Git"
     seed_branches(src)
     copy = base / "copy"
-    call(base, "nog", "import", "git", "Git", "--output", "copy")
+    call(base, "nog", "import", "git", "Git", "-o", "copy")
     call(copy, "nog", "extract", "../extracted")
     assert "feature change" in call(base / "extracted", "nog", "log")
 
     preserved = snapshot(copy)
     call(base, "nog", "import", "git", "Git", "--output", "copy", ok=False)
-    call(base, "nog", "export", "git", "copy", "--dry-run")
-    call(base, "nog", "export", "git", "copy", "--output", "back")
+    call(base, "nog", "export", "git", "copy", "-n")
+    call(base, "nog", "export", "git", "copy", "-o", "back")
     assert snapshot(copy) == preserved
     back = base / "back"
     assert len(call(back, "git", "show", "-s", "--format=%P").split()) == 2
@@ -35,7 +35,7 @@ def run(base):
     seed(outer / "A/child")
     seed(outer / "lib/B")
     saved = snapshot(outer)
-    call(base, "nog", "import", "git", "group", "--recursive", "--output", "combined")
+    call(base, "nog", "import", "git", "group", "-r", "-o", "combined")
     assert snapshot(outer) == saved
     combined = base / "combined"
     projects = call(combined, "nog", "projects")
@@ -46,7 +46,7 @@ def run(base):
     assert len(call(base / "mono", "git", "show", "-s", "--format=%P").split()) == 3
 
     separate = base / "separate"
-    call(base, "nog", "export", "git", "combined", "--separate", "--output", "separate")
+    call(base, "nog", "export", "git", "combined", "-s", "-o", "separate")
     assert (separate / "A/.git").is_dir()
     assert (separate / "lib/B/.git").is_dir()
     assert not (separate / "A/child/.git").exists()
@@ -57,8 +57,8 @@ def run(base):
     assert all("origin_commit" in entry for entry in manifest["commits"])
 
     anchored = base / "anchored"
-    call(combined / "A", "nog", "export", "git", "..", "--separate", "--all",
-         "--output", str(anchored))
+    call(combined / "A", "nog", "export", "git", "..", "-s", "-a",
+         "-o", str(anchored))
     assert (anchored / "child/.git").is_dir()
     assert not (anchored / "A/.git").exists()
     anchored_manifest = json.loads((anchored / "nog-export.json").read_text())
@@ -66,8 +66,8 @@ def run(base):
     assert {entry["path"] for entry in anchored_manifest["projects"]} == {"child"}
 
     rooted = base / "rooted"
-    call(combined / "A", "nog", "export", "git", "..", "--separate", "--root",
-         "--depth", "1", "--output", str(rooted))
+    call(combined / "A", "nog", "export", "git", "..", "-s", "-R",
+         "-D", "1", "-o", str(rooted))
     assert (rooted / ".git").is_dir()
     assert (rooted / "child/.git").is_dir()
     assert call(rooted, "git", "ls-tree", "-r", "--name-only", "main").splitlines() == ["run.sh", "test file"]

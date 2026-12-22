@@ -24,14 +24,14 @@ usage = unlines
   [ "NoG  |  Version control for nested projects"
   , ""
   , "  nog discover DIR             Find Git worktrees recursively"
-  , "  nog import git DIR [--recursive] (--dry-run | --output NEW_DIR)"
-  , "  nog export git DIR (--dry-run | --output NEW_DIR)"
-  , "    add --separate [--depth N | --all] [--root] for one Git repo per project"
+  , "  nog import git DIR [-r] (-n | -o NEW_DIR)"
+  , "  nog export git DIR (-n | -o NEW_DIR)"
+  , "    add -s [-D N | -a] [-R] for one Git repo per project"
   , "  nog init [DIR]               Create a workspace or nested project"
-  , "  nog add [--quiet] PATH...    Track files or directories recursively"
-  , "  nog status                   Summarize each project (--details or --porcelain)"
+  , "  nog add [-q | --quiet] PATH... Track files or directories recursively"
+  , "  nog status                   Summarize each project (-d/--details or -P/--porcelain)"
   , "  nog projects                 List project paths, branches and pins"
-  , "  nog commit [--all] -m MSG    Commit this project and inherited children"
+  , "  nog commit [-a] -m MSG      Commit this project and inherited children"
   , "  nog log                      Show this subtree's history"
   , "  nog checkout ID              Restore a whole snapshot (ID from log)"
   , "  nog branch [NAME]            List branches or create and switch"
@@ -59,20 +59,20 @@ commandUsage command = case command of
   "export" -> exportHelp
   "init" -> "Usage: nog init [DIR]\nCreate a NoG workspace or nested project.\n"
   "add" -> unlines
-    [ "Usage: nog add [--quiet] [--] PATH..."
+    [ "Usage: nog add [-q | --quiet] [--] PATH..."
     , "Track files recursively and summarize newly tracked files and projects."
     , "  -q, --quiet       suppress the summary, keeping errors visible"
     , "  --                treat remaining arguments as paths"
     ]
   "status" -> unlines
-    [ "Usage: nog status [--details | --porcelain]"
+    [ "Usage: nog status [-d | --details | -P | --porcelain]"
     , "Show counts for the selected project and each descendant."
-    , "  --details         list individual files and project changes"
-    , "  --porcelain       print changes only, one record per line for scripts"
+    , "  -d, --details     list individual files and project changes"
+    , "  -P, --porcelain   print changes only, one record per line for scripts"
     , "A added, M modified, D deleted, ? untracked, N new project, R moved project"
     ]
   "projects" -> "Usage: nog projects\nList project paths, branches, and pins.\n"
-  "commit" -> "Usage: nog commit [--all] -m MESSAGE\nCommit this project, optionally including pinned children.\n"
+  "commit" -> "Usage: nog commit [-a | --all] -m MESSAGE\nCommit this project, optionally including pinned children.\n"
   "log" -> "Usage: nog log\nShow the selected project's history.\n"
   "checkout" -> "Usage: nog checkout ID\nRestore a whole snapshot by commit ID.\n"
   "branch" -> "Usage: nog branch [NAME]\nList branches, or create and switch to NAME.\n"
@@ -87,25 +87,25 @@ commandUsage command = case command of
 
 importHelp :: String
 importHelp = unlines
-  [ "Usage: nog import git DIR [--recursive] (--dry-run | --output NEW_DIR)"
+  [ "Usage: nog import git DIR [-r | --recursive] (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
   , "Import one Git worktree, or discover nested worktrees with --recursive."
-  , "  --recursive       include Git repositories below DIR"
-  , "  --dry-run         inspect and validate without creating output"
-  , "  --output DIR      create a fresh NoG workspace at DIR"
+  , "  -r, --recursive   include Git repositories below DIR"
+  , "  -n, --dry-run     inspect and validate without creating output"
+  , "  -o, --output DIR  create a fresh NoG workspace at DIR"
   , "Git submodules (mode 160000) are skipped and remain separate repositories."
   ]
 
 exportHelp :: String
 exportHelp = unlines
-  [ "Usage: nog export git DIR [--separate] [--depth N | --all] [--root]"
-  , "       (--dry-run | --output NEW_DIR)"
+  [ "Usage: nog export git DIR [-s | --separate] [-D N | -a | --all] [-R | --root]"
+  , "       (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
   , "Export a clean NoG workspace as one Git repository."
-  , "  --separate        create one Git repository per selected project"
-  , "  --depth N         with --separate, include descendant levels (default 1)"
-  , "  --all             with --separate, include all descendants"
-  , "  --root            with --separate, include the anchor project itself"
-  , "  --dry-run         validate without creating output"
-  , "  --output DIR      publish into a fresh destination directory"
+  , "  -s, --separate    create one Git repository per selected project"
+  , "  -D, --depth N     with --separate, include descendant levels (default 1)"
+  , "  -a, --all         with --separate, include all descendants"
+  , "  -R, --root        with --separate, include the anchor project itself"
+  , "  -n, --dry-run     validate without creating output"
+  , "  -o, --output DIR  publish into a fresh destination directory"
   , "The separate-export anchor is the project containing the invocation directory."
   ]
 
@@ -126,7 +126,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.12"
+dispatch ["--version"] = putStrLn "nog 0.1.0.14"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export"] =
@@ -162,9 +162,11 @@ initialize path = do
 
 parseCommit :: [String] -> IO (Scope,String)
 parseCommit ["-m",msg] | any (not . isSpace) msg = pure (Inherited,msg)
-parseCommit ["--all","-m",msg] | any (not . isSpace) msg = pure (All,msg)
-parseCommit ["-m",msg,"--all"] = parseCommit ["--all","-m",msg]
-parseCommit _ = problem "Usage: nog commit [--all] -m MESSAGE"
+parseCommit [allOpt,"-m",msg]
+  | allOpt `elem` ["--all", "-a"] && any (not . isSpace) msg = pure (All,msg)
+parseCommit ["-m",msg,allOpt]
+  | allOpt `elem` ["--all", "-a"] = parseCommit [allOpt,"-m",msg]
+parseCommit _ = problem "Usage: nog commit [-a | --all] -m MESSAGE"
 
 parseId :: Repo -> String -> IO CommitId
 parseId r arg = case [k | k <- M.keys (graph r), commitId k == arg] of
@@ -199,7 +201,9 @@ workspaceCommand target args = do
   case args of
     ["status"] -> status Summary dir r p
     ["status","--details"] -> status Details dir r p
+    ["status","-d"] -> status Details dir r p
     ["status","--porcelain"] -> status Porcelain dir r p
+    ["status","-P"] -> status Porcelain dir r p
     "status":_ -> problem (commandUsage "status")
     ["projects"] -> projectsView r
     "add":opts -> do

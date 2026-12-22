@@ -41,7 +41,9 @@ with TemporaryDirectory() as tmp:
     nog("add", "link/source file", ok=False)
     nog("add", "Parser", "missing", ok=False)
     assert "?  Parser/source file" in nog("status", "--details")
+    assert nog("status", "-d") == nog("status", "--details")
     assert "N  Parser\n" in nog("status", "--porcelain")
+    assert nog("status", "-P") == nog("status", "--porcelain")
     assert nog("add", "root file", "Parser", "Parser/source file", "Satellite/sim") == \
         "Tracked 3 files across 3 projects\n"
     assert nog("add", "Parser") == "No new files to track.\n"
@@ -52,10 +54,12 @@ with TemporaryDirectory() as tmp:
     assert nog("status", "--porcelain", cwd=parser) == ""
     assert nog("status", cwd=parser) == "Parser  [main]  clean\n"
     nog("status", "--details", "--porcelain", ok=False)
+    nog("status", "-d", "--porcelain", ok=False)
     root_file.write_text("root edit")
     src.write_text("edit")
     sim.write_text("pending")
     child_status = nog("status", "--details", cwd=parser)
+    assert nog("status", "-d", cwd=parser) == child_status
     assert "M  Parser/source file" in child_status
     assert "root file" not in child_status
     assert nog("status").splitlines() == [
@@ -80,7 +84,7 @@ with TemporaryDirectory() as tmp:
     nog("-p", "Parser", "switch", "dev")
     src.write_text("pinned")
     nog("commit", "-m", "skip pins", ok=False)
-    nog("commit", "--all", "-m", "pins")
+    nog("commit", "-a", "-m", "pins")
     nog("inherit", cwd=parser)
     assert src.read_text() == "edit"
     nog("-p", "Parser", "rename", "Compiler")

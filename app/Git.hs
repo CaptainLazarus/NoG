@@ -28,16 +28,23 @@ convert importing path args = do
   src <- absolute path
   let parse dry recursive output separate depth includeRoot includeAll [] =
         pure (dry,recursive,output,separate,depth,includeRoot,includeAll)
-      parse False rec out sep dep root' all' ("--dry-run":xs) = parse True rec out sep dep root' all' xs
-      parse dry False out sep dep root' all' ("--recursive":xs) | importing = parse dry True out sep dep root' all' xs
-      parse dry rec Nothing sep dep root' all' ("--output":out:xs) = parse dry rec (Just out) sep dep root' all' xs
-      parse dry rec out False dep root' all' ("--separate":xs) | not importing = parse dry rec out True dep root' all' xs
-      parse dry rec out sep Nothing root' all' ("--depth":n:xs) | not importing =
+      parse False rec out sep dep root' all' (arg:xs)
+        | arg `elem` ["--dry-run", "-n"] = parse True rec out sep dep root' all' xs
+      parse dry False out sep dep root' all' (arg:xs)
+        | importing && arg `elem` ["--recursive", "-r"] = parse dry True out sep dep root' all' xs
+      parse dry rec Nothing sep dep root' all' (arg:out:xs)
+        | arg `elem` ["--output", "-o"] = parse dry rec (Just out) sep dep root' all' xs
+      parse dry rec out False dep root' all' (arg:xs)
+        | not importing && arg `elem` ["--separate", "-s"] = parse dry rec out True dep root' all' xs
+      parse dry rec out sep Nothing root' all' (arg:n:xs)
+        | not importing && arg `elem` ["--depth", "-D"] =
         case readMaybe n of
           Just d | d >= 0 -> parse dry rec out sep (Just d) root' all' xs
           _ -> fail "--depth requires a non-negative integer"
-      parse dry rec out sep dep False all' ("--root":xs) | not importing = parse dry rec out sep dep True all' xs
-      parse dry rec out sep dep root' False ("--all":xs) | not importing = parse dry rec out sep dep root' True xs
+      parse dry rec out sep dep False all' (arg:xs)
+        | not importing && arg `elem` ["--root", "-R"] = parse dry rec out sep dep True all' xs
+      parse dry rec out sep dep root' False (arg:xs)
+        | not importing && arg `elem` ["--all", "-a"] = parse dry rec out sep dep root' True xs
       parse _ _ _ _ _ _ _ _ = fail "Expected --dry-run or --output NEW_DIRECTORY"
   (dry,recursive,output,separate,depth,includeRoot,includeAll) <- parse False False Nothing False Nothing False False args
   when (separate && importing) (fail "--separate is only supported for Git export")

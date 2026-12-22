@@ -52,7 +52,7 @@ _nog_complete() {
     fi
 
     previous=${COMP_WORDS[COMP_CWORD-1]:-}
-    if [[ $previous == '-p' || $previous == '--output' ]]; then
+    if [[ $previous == '-p' || $previous == '--output' || $previous == '-o' ]]; then
         _nog_complete_dirs "$cur"
         return
     fi
@@ -69,7 +69,7 @@ _nog_complete() {
             elif (( COMP_CWORD == command_index + 2 )); then
                 _nog_complete_dirs "$cur"
             else
-                _nog_complete_words "$cur" '--recursive --dry-run --output'
+                _nog_complete_words "$cur" '--recursive -r --dry-run -n --output -o'
             fi
             ;;
         export)
@@ -80,7 +80,7 @@ _nog_complete() {
             elif (( COMP_CWORD == command_index + 2 )); then
                 _nog_complete_dirs "$cur"
             else
-                _nog_complete_words "$cur" '--separate --depth --all --root --dry-run --output'
+                _nog_complete_words "$cur" '--separate -s --depth -D --all -a --root -R --dry-run -n --output -o'
             fi
             ;;
         init|extract|detach|attach|move)
@@ -94,13 +94,13 @@ _nog_complete() {
             fi
             ;;
         status)
-            _nog_complete_words "$cur" '--details --porcelain'
+            _nog_complete_words "$cur" '--details -d --porcelain -P'
             ;;
         commit)
             if [[ $previous == '-m' ]]; then
                 COMPREPLY=()
             else
-                _nog_complete_words "$cur" '--all -m'
+                _nog_complete_words "$cur" '--all -a -m'
             fi
             ;;
         checkout)

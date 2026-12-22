@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.0.12`.
+Current release: `0.1.0.14`.
 
 ## Try the CLI
 
@@ -64,7 +64,7 @@ rules, and `!` negation are supported. Ignored untracked files stay out of
 remain visible.
 
 `nog status` shows one line per project in the selected subtree. Each line
-counts only that project's own files. Use `nog status --details` to see paths.
+counts only that project's own files. Use `nog status --details` (or `nog status -d`) to see paths.
 
 ```text
 .  [main]  clean
@@ -72,7 +72,7 @@ CubeSat  [main]  1 modified, 2 untracked
 Parser  [experiment (pinned)]  1 added
 ```
 
-For scripts, `nog status --porcelain` prints only changes and is silent when
+For scripts, `nog status --porcelain` (or `nog status -P`) prints only changes and is silent when
 clean. Each line starts with a code and two spaces, followed by a path
 relative to the workspace root. Codes are `A` added, `M` modified, `D` deleted,
 `?` untracked, `N` new project and `R` moved project. A move lists the old and
@@ -114,13 +114,13 @@ directory for every output. Discovery and dry runs are read-only.
 
 ```bash
 nog discover Research
-nog import git Research --recursive --dry-run
-nog import git Research --recursive --output Research-NoG
-nog export git Research-NoG --dry-run
-nog export git Research-NoG --output Research-Git
+nog import git Research -r -n
+nog import git Research -r -o Research-NoG
+nog export git Research-NoG -n
+nog export git Research-NoG -o Research-Git
 ```
 
-Omit `--recursive` for one Git worktree. With it, each discovered worktree
+Omit `--recursive` (or `-r`) for one Git worktree. With it, each discovered worktree
 becomes a project under its nearest enclosing project. If the source folder
 has no repository, NoG creates a root to hold them. An integration commit
 joins the current tips. Earlier commits contain only that repository's files
@@ -267,8 +267,8 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Separate Git exports are available with `nog export git DIR --separate`.
-Use `--depth N` (default `1`), `--root`, or `--all`; run the command from a
+Separate Git exports are available with `nog export git DIR --separate` (or `-s`).
+Use `--depth N` (or `-D N`, default `1`), `--root` (or `-R`), or `--all` (or `-a`); run the command from a
 project directory to make that project the export anchor. Reverse
 synchronization, configurable policies and links remain future work.
 

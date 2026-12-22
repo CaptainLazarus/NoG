@@ -26,11 +26,23 @@ contains git "${result[@]}"
 
 mapfile -t result < <(complete_for nog export git . '')
 contains --separate "${result[@]}"
+contains -s "${result[@]}"
 contains --depth "${result[@]}"
+contains -D "${result[@]}"
+contains --all "${result[@]}"
+contains -a "${result[@]}"
+contains --root "${result[@]}"
+contains -R "${result[@]}"
+contains --dry-run "${result[@]}"
+contains -n "${result[@]}"
+contains --output "${result[@]}"
+contains -o "${result[@]}"
 
 mapfile -t result < <(complete_for nog status '')
 contains --details "${result[@]}"
+contains -d "${result[@]}"
 contains --porcelain "${result[@]}"
+contains -P "${result[@]}"
 
 mapfile -t result < <(complete_for nog -p . '')
 contains init "${result[@]}"
