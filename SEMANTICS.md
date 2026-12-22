@@ -129,3 +129,23 @@ The contract is checked at three levels:
 Future formal verification should encode the state invariants and operation
 laws above first. Conversion projection rules can then be verified as
 refinement obligations against the pure model.
+
+## Separate Git export scope
+
+Separate Git export is a Phase 5 operation. Its anchor is the project selected
+by the invocation context, or an explicit project path. The default scope is
+the anchor's direct child projects:
+
+```text
+--depth N   include descendant project levels up to N; default N is 1
+--root      additionally export the anchor project itself
+--all       include every descendant project instead of using --depth
+```
+
+`--root` and `--all` are independent choices. The anchor's own files are
+exported only when `--root` is present. A finite depth must not silently drop
+project history; an export that would leave a deeper project unrepresented
+must report that the scope is too shallow. Separate exports remain fresh,
+copy-based outputs, and project boundaries, branch pins, and shared origins
+are recorded in an export manifest because ordinary Git repositories do not
+encode them.

@@ -184,6 +184,11 @@ pins and configuration syntax remain open. No names are reserved today.
 6. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
+Separate export scope is defined by the semantic contract: `--depth N` defaults
+to direct children (`N = 1`), `--root` includes the anchor project, and `--all`
+selects every descendant. The anchor comes from the selected project context
+or an explicit project path.
+
 Phase 4 conversion now preserves executable modes, includes staged and
 unstaged working-tree edits, exports mixed project tips through synthetic
 integration commits, and batches Git blob reads. Large NoG histories still
