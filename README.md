@@ -19,6 +19,12 @@ Run `nog --help` for the command list. Try this outside any NoG workspace.
 Every command has focused help, for example `nog import --help` and
 `nog export git --help`.
 
+The installer also installs Bash completion for NoG in
+`~/.local/share/bash-completion/completions/nog`. Start a new shell (or source
+`/usr/share/bash-completion/bash_completion`) and use Tab after `nog` to
+complete commands, options, and filesystem paths. To install it manually,
+copy `completion/nog.bash` to that completion directory.
+
 ```bash
 nog init Research
 cd Research

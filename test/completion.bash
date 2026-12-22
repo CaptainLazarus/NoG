@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/completion/nog.bash"
+
+complete_for() {
+    COMP_WORDS=( "$@" )
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    COMPREPLY=()
+    _nog_complete
+    printf '%s\n' "${COMPREPLY[@]}"
+}
+
+contains() {
+    local needle=$1
+    shift
+    printf '%s\n' "$@" | grep -Fxq -- "$needle"
+}
+
+mapfile -t result < <(complete_for nog '')
+contains import "${result[@]}"
+contains status "${result[@]}"
+
+mapfile -t result < <(complete_for nog import '')
+contains git "${result[@]}"
+
+mapfile -t result < <(complete_for nog export git . '')
+contains --separate "${result[@]}"
+contains --depth "${result[@]}"
+
+mapfile -t result < <(complete_for nog status '')
+contains --details "${result[@]}"
+contains --porcelain "${result[@]}"
+
+mapfile -t result < <(complete_for nog -p . '')
+contains init "${result[@]}"
+
+echo 'Bash completion tests passed.'

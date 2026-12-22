@@ -21,6 +21,11 @@ mkdir -p -- "$bin_dir"
 stack --install-ghc --local-bin-path "$bin_dir" install --test
 "$bin_dir/nog" --version
 echo "Installed $bin_dir/nog"
+
+completion_dir=${NOG_COMPLETION_DIR:-"$HOME/.local/share/bash-completion/completions"}
+mkdir -p -- "$completion_dir"
+install -m 0644 completion/nog.bash "$completion_dir/nog"
+echo "Installed Bash completion in $completion_dir/nog"
 if [[ :$PATH: != *:"$bin_dir":* ]]; then
   printf 'To use nog in this shell, run: export PATH=%q:$PATH\n' "$bin_dir"
 fi
