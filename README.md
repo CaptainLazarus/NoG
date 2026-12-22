@@ -4,6 +4,8 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
+Current release: `0.1.0.12`.
+
 ## Try the CLI
 
 On Omarchy or Arch Linux, run `./install.sh` as your normal user from this
@@ -207,6 +209,28 @@ with `updateWorkspace dir (editFile "p" "new" (Just "content"))`.
 NoG syncs files and directory changes before reporting success. If a sync
 fails after publication, reopen the workspace to check which state is visible.
 See [filesystem limits and recovery](DESIGN.md#filesystem-workspaces).
+
+## Development
+
+The repository has a short agent and contributor guide in [`AGENTS.md`](AGENTS.md).
+It documents the source layout, version-bump rule, expected test matrix, and
+files that must not be committed. For a complete local check, run:
+
+```bash
+stack test
+stack exec -- python3 -B test/cli.py
+stack exec -- python3 -B test/git_conversion.py
+stack exec -- python3 -B test/git_export.py
+stack exec -- python3 -B test/git_import.py
+bash test/completion.bash
+git diff --check
+```
+
+The Haskell suite checks the model and durability properties. The Python
+scripts exercise the installed executable, filesystem lifecycle, Git import and
+export, ignore files, and conversion failure paths. The completion test checks
+the Bash command and option candidates without requiring a particular shell
+profile.
 
 ## Model
 
