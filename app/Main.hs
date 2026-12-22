@@ -115,7 +115,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.7"
+dispatch ["--version"] = putStrLn "nog 0.1.0.8"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export"] =

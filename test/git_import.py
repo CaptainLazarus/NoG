@@ -62,4 +62,23 @@ def run(base):
     call(base, "nog", "import", "git", "submodule-parent", "--recursive", "--output", "submodule-copy")
     assert not (base / "submodule-copy/vendor/source").exists()
 
+    # Requests must exceed pipe capacity, and replies must fill Git's output
+    # pipe. The previous write-all-then-read protocol deadlocked on this tree.
+    many = base / "many-blobs"
+    many.mkdir()
+    call(many, "git", "init", "-b", "main")
+    expected = {f"f{i:05d}": str(i).encode() + b"x" * 128 for i in range(6000)}
+    expected["large-blob"] = bytes(range(256)) * 1024
+    expected["empty-blob"] = b""
+    for name, contents in expected.items():
+        (many / name).write_bytes(contents)
+    call(many, "git", "add", ".")
+    call(many, "git", "commit", "-m", "many distinct blobs")
+    call(base, "nog", "import", "git", "many-blobs", "--dry-run", timeout=45)
+    call(base, "nog", "import", "git", "many-blobs", "--output", "many-copy", timeout=45)
+    copied = base / "many-copy"
+    assert {p.name for p in copied.iterdir() if p.name != ".nog"} == set(expected)
+    for name, contents in expected.items():
+        assert (copied / name).read_bytes() == contents, name
+
     return src, copy

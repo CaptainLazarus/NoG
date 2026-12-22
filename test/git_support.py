@@ -9,9 +9,9 @@ ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
            GIT_COMMITTER_NAME="Ada", GIT_COMMITTER_EMAIL="ada@example.org")
 
 
-def call(cwd, *args, ok=True, env=None):
+def call(cwd, *args, ok=True, env=None, timeout=None):
     result = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
-                            env=env or ENV)
+                            env=env or ENV, timeout=timeout)
     assert (result.returncode == 0) == ok, (args, result.stdout, result.stderr)
     return result.stdout.strip() if ok else result.stderr
 

@@ -147,9 +147,11 @@ catFileBatch dir oids = do
     outputHandle <- maybe (fail "Missing Git batch output pipe") pure output
     hSetBinaryMode inputHandle True
     hSetBinaryMode outputHandle True
-    forM_ oids $ \oid -> B.hPutStr inputHandle (B.pack oid <> B.singleton '\n')
-    hFlush inputHandle
     values <- forM oids $ \oid -> do
+      -- Drain each response before sending the next request. Writing the
+      -- entire request list first can fill both pipes and deadlock with Git.
+      B.hPutStr inputHandle (B.pack oid <> B.singleton '\n')
+      hFlush inputHandle
       header <- B.hGetLine outputHandle
       case words (B.unpack header) of
         [returned,"blob",size] | returned == oid, Just n <- readMaybe size -> do
