@@ -94,12 +94,13 @@ and its ancestor mounts. Use `nog projects` inside the copy to see which
 branches are pinned.
 
 Import reads local branches and preserves merge parents, authors, author
-times, messages and file bytes. Unstaged edits and deletions remain pending.
-Untracked, ignored and ordinary files outside repositories stay in the
-source. Import stops for staged changes, shallow history, missing local
-HEAD, non-UTF-8 names or messages, and unsupported Git entries including
-executables, symlinks and submodules. Files are read as raw bytes without
-running checkout filters. Plan for the cost of storing full snapshots.
+times, messages, executable modes and file bytes. Staged and unstaged edits
+and deletions are carried into the pending NoG workspace; untracked, ignored
+and ordinary files outside repositories stay in the source. Import stops for
+shallow history, missing local HEAD, non-UTF-8 names or messages, and
+unsupported Git entries including symlinks and submodules. Files are read as
+raw bytes without running checkout filters. Blob reads use Git's batch API;
+conversion still stores complete NoG snapshots for each commit.
 
 **Reversing a conversion.** Keep using the untouched source to undo a
 conversion. The output is independent. For each imported project,
@@ -110,10 +111,11 @@ a matching `.source` file with the source path and refs, and a shared
 edits, remote-only refs, stashes, hooks and local configuration.
 
 Export takes a clean NoG root on a branch and builds one Git repository.
-Root branches must have a single matching commit. Other commits remain
-addressable through `refs/nog/commits/`. The export verifies snapshots
-and parent lists, runs Git's integrity check and records the ID mapping
-in `.git/nog-commits`. Git IDs can change. Git does not encode NoG's
+Root branches use matching commits where possible and synthetic integration
+commits for mixed project tips. Other commits remain addressable through
+`refs/nog/commits/`. The export verifies snapshots and parent lists, runs
+Git's integrity check and records the ID mapping in `.git/nog-commits`.
+Git IDs can change. Git does not encode NoG's
 project boundaries, empty mounts or branch pins, and original Git tags
 are available in the bundles. Keep the NoG source for that information.
 

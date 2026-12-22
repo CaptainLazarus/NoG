@@ -64,7 +64,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.2"
+dispatch ["--version"] = putStrLn "nog 0.1.0.3"
 dispatch ["discover",dir] = discoverGit dir
 dispatch ("import":"git":dir:opts) = convert True dir opts
 dispatch ("export":"git":dir:opts) = convert False dir opts

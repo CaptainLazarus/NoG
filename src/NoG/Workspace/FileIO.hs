@@ -52,10 +52,6 @@ readLocal dir path = do
   when (takeDirectory path /= ".") (walk dir False (takeDirectory path))
   exists <- regular full
   if not exists then pure Nothing else do
-    st <- getSymbolicLinkStatus full
-    let execute = ownerExecuteMode `unionFileModes` groupExecuteMode `unionFileModes` otherExecuteMode
-    when (fileMode st `intersectFileModes` execute /= nullFileMode)
-      (fail ("Executable files are unsupported at " ++ path))
     Just <$> B.readFile full
 
 -- Editors may have left dirty pages or directory entries. Include missing

@@ -173,7 +173,10 @@ pins and configuration syntax remain open. No names are reserved today.
 6. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
-Open conversion work includes executable modes, staged Git edits, mixed branch exports and scalable storage for large histories.
+Phase 4 conversion now preserves executable modes, includes staged and
+unstaged working-tree edits, exports mixed project tips through synthetic
+integration commits, and batches Git blob reads. Large NoG histories still
+consume storage proportional to their snapshots.
 
 ## Filesystem workspaces
 
@@ -183,8 +186,9 @@ including edits and deletions outside NoG. Untracked files block colliding
 writes even if their bytes match. Project directories are created on demand.
 Empty directories can remain after moves, checkout or rollback. NoG rejects
 file/directory replacements, nested repositories along managed paths, symbolic
-links, multiply linked files, special files and executables. Contents use one
-character per byte. Permissions and timestamps are unversioned. Replacements
+links, multiply linked files and special files. Contents use one character per
+byte. Permissions and timestamps are unversioned in ordinary NoG workspaces;
+Git conversion preserves regular-file executable modes. Replacements
 use private temporary files. Ignore rules remain open. The CLI supplies IDs from the OS random source.
 
 ### Durability and recovery

@@ -24,6 +24,9 @@ def seed(path):
     path.mkdir(parents=True)
     call(path, "git", "init", "-b", "main")
     (path / "test file").write_bytes(bytes(range(256)))
+    executable = path / "run.sh"
+    executable.write_text("#!/bin/sh\necho ok\n")
+    executable.chmod(0o755)
     call(path, "git", "add", ".")
     call(path, "git", "commit", "-m", "initial")
     call(path, "git", "tag", "v1")
@@ -52,6 +55,7 @@ with TemporaryDirectory() as tmp:
     assert snapshot(src) == original
     copy = base / "copy"
     assert (copy / "test file").read_bytes() == bytes(range(256))
+    assert copy.joinpath("run.sh").stat().st_mode & 0o111
     assert not (copy / "untracked").exists()
     assert "feature change" in call(copy, "nog", "log")
     call(copy, "nog", "switch", "feature")
@@ -67,6 +71,8 @@ with TemporaryDirectory() as tmp:
     assert snapshot(copy) == preserved
     back = base / "back"
     assert len(call(back, "git", "show", "-s", "--format=%P").split()) == 2
+    assert call(back, "git", "ls-tree", "-r", "--name-only", "main").count("run.sh") == 1
+    assert call(back, "git", "ls-tree", "main", "run.sh").startswith("100755")
     for ref in ["main", "feature"]:
         for fmt in ["%T", "%an <%ae> %at %B"]:
             assert call(src, "git", "log", "--format="+fmt, ref, "--") == call(back, "git", "log", "--format="+fmt, ref, "--")
@@ -87,6 +93,17 @@ with TemporaryDirectory() as tmp:
     assert call(combined / "A", "nog", "log").count("initial") == 2
     call(base, "nog", "export", "git", "combined", "--output", "mono")
     assert len(call(base / "mono", "git", "show", "-s", "--format=%P").split()) == 3
+    mixed = base / "mixed-group"
+    seed(mixed / "root")
+    seed(mixed / "root/child")
+    mixed_child = mixed / "root/child"
+    call(mixed_child, "git", "switch", "-c", "feature")
+    (mixed_child / "feature-only").write_text("feature")
+    call(mixed_child, "git", "add", ".")
+    call(mixed_child, "git", "commit", "-m", "child feature")
+    call(base, "nog", "import", "git", "mixed-group", "--recursive", "--output", "mixed-combined")
+    call(base, "nog", "export", "git", "mixed-combined", "--output", "mixed-mono")
+    assert "feature-only" in call(base / "mixed-mono", "git", "ls-tree", "-r", "--name-only", "main")
     empty = base / "existing"
     empty.mkdir()
     call(base, "nog", "export", "git", "copy", "--output", "existing", ok=False)
@@ -103,8 +120,9 @@ with TemporaryDirectory() as tmp:
     assert snapshot(src) == dirty
     call(src, "git", "add", "main")
     dirty = snapshot(src)
-    call(base, "nog", "import", "git", "Git", "--output", "failed", ok=False)
-    assert snapshot(src) == dirty and not (base / "failed").exists()
+    call(base, "nog", "import", "git", "Git", "--output", "staged")
+    assert (base / "staged/main").read_text() == "pending"
+    assert snapshot(src) == dirty
     # A checkout filter would modify the source if discovery ran git status.
     filtered = base / "filtered"
     seed(filtered)

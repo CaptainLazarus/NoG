@@ -16,7 +16,7 @@ import NoG.Storage (validateRepo)
 import NoG.Types
 import System.FilePath (splitDirectories, joinPath)
 
-data Revision = Revision String [String] String UTCTime String (M.Map FilePath String)
+data Revision = Revision String [String] String UTCTime String (M.Map FilePath String) (M.Map FilePath String)
 data Source = Source ProjectId FilePath Branch [(Branch,String)] [Revision]
 
 parents :: Repo -> CommitId -> [CommitId]
@@ -42,9 +42,9 @@ assemble ns top label now sources = do
       pins = M.insert top (selected top) (M.filterWithKey
         (\p b -> maybe False ((/= b) . selected) (parent (ps M.! p))) activeNames)
       items = [(p,rev) | Source p _ _ _ revs <- sources, rev <- revs]
-      ids = M.fromList [((p,h),(ns,i)) | (i,(p,Revision h _ _ _ _ _)) <- zip [1..] items]
+      ids = M.fromList [((p,h),(ns,i)) | (i,(p,Revision h _ _ _ _ _ _)) <- zip [1..] items]
       resolve p h = lookupE (p,h) ids
-      build (p,Revision h prev who time msg contents) = do
+      build (p,Revision h prev who time msg contents _modes) = do
         k <- resolve p h
         ks <- mapM (resolve p) prev
         let s = Snapshot (M.restrictKeys ps (S.fromList (ancestor p))) (M.mapKeys (\path -> (p,path)) contents)
