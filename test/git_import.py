@@ -1,5 +1,5 @@
 """Git-to-NoG conversion scenarios."""
-from git_support import call, seed_branches, snapshot
+from git_support import call, seed, seed_branches, snapshot
 
 
 def run(base):
@@ -48,5 +48,18 @@ def run(base):
     (filtered / "test file").write_text("changed")
     call(base, "nog", "discover", "filtered")
     assert not (filtered / "ran-filter").exists()
+
+    submodule_parent = base / "submodule-parent"
+    submodule_source = base / "submodule-source"
+    seed(submodule_parent)
+    seed(submodule_source)
+    call(submodule_parent, "git", "-c", "protocol.file.allow=always", "submodule",
+         "add", str(submodule_source), "vendor/source")
+    call(submodule_parent, "git", "commit", "-am", "add submodule")
+    discovered = call(base, "nog", "discover", "submodule-parent")
+    assert "Skipping Git submodule" in discovered
+    assert "Git repositories found: 1" in discovered
+    call(base, "nog", "import", "git", "submodule-parent", "--recursive", "--output", "submodule-copy")
+    assert not (base / "submodule-copy/vendor/source").exists()
 
     return src, copy

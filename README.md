@@ -213,3 +213,6 @@ Separate Git exports are available with `nog export git DIR --separate`.
 Use `--depth N` (default `1`), `--root`, or `--all`; run the command from a
 project directory to make that project the export anchor. Reverse
 synchronization, configurable policies and links remain future work.
+
+Git submodules are skipped during discovery and import. Their `160000` gitlink
+and checked-out files remain under Git's control as a separate repository.

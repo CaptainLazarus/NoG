@@ -22,9 +22,19 @@ import Text.Read (readMaybe)
 import Git.Process (command, git, decode, line)
 
 findRepos :: Bool -> FilePath -> IO [FilePath]
-findRepos recursive src = do
+findRepos = findRepos'
+
+findRepos' :: Bool -> FilePath -> IO [FilePath]
+findRepos' recursive src = do
   entries <- sort <$> listDirectory src
   let found = ".git" `elem` entries
+  submodule <- if found then isSubmodule src else pure False
+  when submodule (putStrLn ("Skipping Git submodule " ++ src))
+  if submodule then pure [] else do
+    findReposBody recursive src entries found
+
+findReposBody :: Bool -> FilePath -> [FilePath] -> Bool -> IO [FilePath]
+findReposBody recursive src entries found = do
   when found $ do
     link <- pathIsSymbolicLink (src </> ".git")
     when link (fail ("Symlinked metadata at " ++ src))
@@ -34,6 +44,12 @@ findRepos recursive src = do
     directory <- doesDirectoryExist path
     if entry `elem` [".git",".nog"] || link || not directory then pure [] else findRepos True path
   pure ([src | found] ++ nested)
+
+isSubmodule :: FilePath -> IO Bool
+isSubmodule dir = catchIOError (do
+  marker <- git dir ["rev-parse","--show-superproject-working-tree"] >>= decode
+  pure (not (null marker))) $ \e ->
+  if isDoesNotExistError e then pure False else ioError e
 
 localRefs :: FilePath -> IO [(String,String)]
 localRefs dir = do
@@ -46,12 +62,14 @@ type Edits = [(FilePath,Maybe String)]
 type IndexEntry = (String,String,FilePath)
 
 indexEntries :: B.ByteString -> IO [IndexEntry]
-indexEntries bytes = forM (filter (not . B.null) (B.split '\0' bytes)) $ \entry -> do
+indexEntries bytes = filter ((/= "160000") . fst3) <$> forM (filter (not . B.null) (B.split '\0' bytes)) (\entry -> do
   let (metadata,rest) = B.break (== '\t') entry
   file <- decode (B.drop 1 rest)
   case words (B.unpack metadata) of
     [mode,oid,_stage] -> pure (mode,oid,file)
-    _ -> fail "Invalid Git index entry"
+    _ -> fail "Invalid Git index entry")
+  where
+    fst3 (x,_,_) = x
 
 safeGitPath :: FilePath -> IO ()
 safeGitPath f = when (isAbsolute f || any (`elem` [".","..",".git",".nog"]) (splitDirectories f))
@@ -107,12 +125,15 @@ discoverGit path = do
 treeEntries :: FilePath -> String -> IO [(String,String,FilePath)]
 treeEntries dir h = do
   listing <- git dir ["ls-tree","-rz",h]
-  forM (filter (not . B.null) (B.split '\0' listing)) $ \entry -> do
+  entries <- forM (filter (not . B.null) (B.split '\0' listing)) $ \entry -> do
     let (metadata,rest) = B.break (== '\t') entry
     file <- decode (B.drop 1 rest)
     case words (B.unpack metadata) of
       [mode,_,oid] -> pure (mode,oid,file)
       _ -> fail ("Invalid tree in " ++ h)
+  pure (filter ((/= "160000") . fst3) entries)
+  where
+    fst3 (x,_,_) = x
 
 type BlobCache = IORef (M.Map String String)
 

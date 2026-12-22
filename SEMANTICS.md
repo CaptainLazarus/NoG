@@ -165,3 +165,7 @@ Separate export must remain suitable for a later Git-to-NoG update path:
   never silently omits history belonging to a project that was selected.
 - A future import of a manifest-bearing export must recognize existing origins,
   avoid duplicating known commits, and report divergent edits explicitly.
+
+Git submodules are a deliberate discovery boundary. A `160000` gitlink and its
+checked-out repository are skipped rather than flattened into ordinary files;
+the parent repository may still be imported, with the skipped path reported.
