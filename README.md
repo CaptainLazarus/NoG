@@ -71,13 +71,58 @@ removal. If the parent update fails, inspect both workspaces before retrying.
 Attach keeps the source workspace. Transfers include tracked files only.
 
 Read the [filesystem limits](DESIGN.md#filesystem-workspaces) before using
-real projects. Git import and export are planned for Phase 4.
+real projects.
+
+## Git conversion (Linux)
+
+Run these from the directory containing your source. Use a fresh sibling
+directory for every output. Discovery and dry runs are read-only.
+
+```bash
+nog discover Research
+nog import git Research --recursive --dry-run
+nog import git Research --recursive --output Research-NoG
+nog export git Research-NoG --dry-run
+nog export git Research-NoG --output Research-Git
+```
+
+Omit `--recursive` for one Git worktree. With it, each discovered worktree
+becomes a project under its nearest enclosing project. If the source folder
+has no repository, NoG creates a root to hold them. An integration commit
+joins the current tips. Earlier commits contain only that repository's files
+and its ancestor mounts. Use `nog projects` inside the copy to see which
+branches are pinned.
+
+Import reads local branches and preserves merge parents, authors, author
+times, messages and file bytes. Unstaged edits and deletions remain pending.
+Untracked, ignored and ordinary files outside repositories stay in the
+source. Import stops for staged changes, shallow history, missing local
+HEAD, non-UTF-8 names or messages, and unsupported Git entries including
+executables, symlinks and submodules. Files are read as raw bytes without
+running checkout filters. Plan for the cost of storing full snapshots.
+
+**Reversing a conversion.** Keep using the untouched source to undo a
+conversion. The output is independent. For each imported project,
+`.nog/git/` also holds a Git bundle of the original local branches and tags,
+a matching `.source` file with the source path and refs, and a shared
+`commits` map. To restore original committed Git objects separately, use
+`git clone /path/to/PROJECT.bundle fresh-directory`. Bundles omit unstaged
+edits, remote-only refs, stashes, hooks and local configuration.
+
+Export takes a clean NoG root on a branch and builds one Git repository.
+Root branches must have a single matching commit. Other commits remain
+addressable through `refs/nog/commits/`. The export verifies snapshots
+and parent lists, runs Git's integrity check and records the ID mapping
+in `.git/nog-commits`. Git IDs can change. Git does not encode NoG's
+project boundaries, empty mounts or branch pins, and original Git tags
+are available in the bundles. Keep the NoG source for that information.
 
 ## Library and tests
 
 Run `stack test` for the model, filesystem and recovery checks. Run
 `stack exec -- python3 test/cli.py` after building to exercise the executable
-in disposable workspaces.
+in disposable workspaces. Run `stack exec -- python3 test/git_conversion.py`
+for Git round trips and source preservation checks.
 Run `stack ghci nog:lib` from this directory, then enter the following in GHCi.
 
 ```haskell
@@ -160,5 +205,4 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Git import/export is future work. Start conversion with one Git monorepo and compare snapshots
-and commit ancestry. Separate exports, configurable policies and links come later.
+Separate Git exports, configurable policies and links remain future work.

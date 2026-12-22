@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name: nog
-version: 0.1.0.1
+version: 0.1.0.2
 build-type: Simple
 
 common defaults
@@ -21,10 +21,11 @@ library
     NoG.Branch
     NoG.Repository
     NoG.Transfer
+    NoG.Workspace.Conversion
     NoG.Workspace.Durability
     NoG.Workspace.FileIO
     NoG.Workspace.Transaction
-  exposed-modules: NoG, NoG.Storage, NoG.Workspace
+  exposed-modules: NoG, NoG.Storage, NoG.Workspace, NoG.Git
 
 test-suite model
   import: defaults
@@ -43,5 +44,5 @@ executable nog
   import: defaults
   hs-source-dirs: app
   main-is: Main.hs
-  other-modules: Paths, Display
-  build-depends: nog
+  other-modules: Paths, Display, Git
+  build-depends: nog, process, text

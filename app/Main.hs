@@ -7,6 +7,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Time (getCurrentTime)
 import Display
+import Git (discoverGit, convert)
 import NoG
 import NoG.Workspace
 import Paths
@@ -22,6 +23,9 @@ usage :: String
 usage = unlines
   [ "NoG  |  Version control for nested projects"
   , ""
+  , "  nog discover DIR             Find Git worktrees recursively"
+  , "  nog import git DIR [--recursive] (--dry-run | --output NEW_DIR)"
+  , "  nog export git DIR (--dry-run | --output NEW_DIR)"
   , "  nog init [DIR]               Create a workspace or nested project"
   , "  nog add PATH...              Track files or directories recursively"
   , "  nog status                   Show workspace changes (A, M, D, ? untracked)"
@@ -60,7 +64,10 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.1"
+dispatch ["--version"] = putStrLn "nog 0.1.0.2"
+dispatch ["discover",dir] = discoverGit dir
+dispatch ("import":"git":dir:opts) = convert True dir opts
+dispatch ("export":"git":dir:opts) = convert False dir opts
 dispatch ["init"] = initialize "."
 dispatch ["init",path] = initialize path
 dispatch ("-p":path:args) = workspaceCommand (Just path) args

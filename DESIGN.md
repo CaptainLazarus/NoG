@@ -163,16 +163,17 @@ pins and configuration syntax remain open. No names are reserved today.
    maps paths to project IDs and invokes the tested operations. The CLI
    generates random IDs and uses UTC timestamps. See the [walkthrough](README.md#try-the-cli)
    and [executable test](test/cli.py).
-5. **Phase 4 planned.** Import and export a single Git monorepo first.
-   Emit commits in ancestry order, reconstruct snapshots and preserve authors,
-   times, messages and representable parent relationships. Import needs declared
-   project boundaries. Test snapshots and ancestry across round trips. Open
-   questions include mapping mixed branch selections and retaining NoG metadata
-   in a separate manifest. Exact Git IDs and lossless conversion are unproven.
+5. **Phase 4 implemented for supported Git worktrees.** [Git plumbing](app/Git.hs)
+   reads local history and [the adapter](src/NoG/Git.hs) maps commits to
+   project-local histories. NoG-v2 adds a map of extra merge parents.
+   Repositories without these edges still use the NoG-v1 layout. Independent
+   histories meet at an integration commit. [Conversion publication](src/NoG/Workspace/Conversion.hs)
+   syncs the verified staging tree and uses Linux no-replace rename. See
+   [Git conversion](README.md#git-conversion-linux) for recovery and limits.
 6. **Phase 5 planned.** Offer separate Git repositories with projected histories
    and optional links, configurable policies and optional logical organization.
 
-The next milestone is Phase 4, starting with a single Git monorepo.
+Open conversion work includes executable modes, staged Git edits, mixed branch exports and scalable storage for large histories.
 
 ## Filesystem workspaces
 

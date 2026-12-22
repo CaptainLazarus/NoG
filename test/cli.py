@@ -23,19 +23,28 @@ with TemporaryDirectory() as tmp:
     parser = lab / "Parser"
     src = parser / "source file"
     sim = lab / "Satellite" / "sim"
+    root_file = lab / "root file"
     src.write_bytes(bytes(range(256)))
     sim.write_text("initial")
+    root_file.write_text("initial")
     (lab / "notes").write_text("private")
     (lab / "link").symlink_to(parser)
     nog("add", "link/source file", ok=False)
     nog("add", "Parser", "missing", ok=False)
     assert "?  Parser/source file" in nog("status")
-    nog("add", "Parser", "Satellite/sim")
+    nog("add", "root file", "Parser", "Satellite/sim")
     first = nog("commit", "-m", "initial").split()[-1]
     assert first in nog("log", cwd=parser)
     assert "?  notes" in nog("status")
+    root_file.write_text("root edit")
     src.write_text("edit")
     sim.write_text("pending")
+    child_status = nog("status", cwd=parser)
+    assert "M  Parser/source file" in child_status
+    assert "root file" not in child_status
+    root_status = nog("status")
+    assert "M  root file" in root_status
+    assert "M  Parser/source file" in root_status
     nog("commit", "-m", "parser only", cwd=parser)
     assert "parser only" not in nog("-p", "Satellite", "log")
     assert "M  Satellite/sim" in nog("status")

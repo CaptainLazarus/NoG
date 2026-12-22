@@ -1,5 +1,5 @@
 module NoG.Workspace
-  ( initWorkspace, openWorkspace, trackFile, trackFiles, updateWorkspace, exportWorkspace ) where
+  ( initWorkspace, openWorkspace, inspectWorkspace, trackFile, trackFiles, updateWorkspace, exportWorkspace, publishCopy ) where
 
 import Control.Exception (bracketOnError)
 import Control.Monad (forM_, unless)
@@ -9,6 +9,7 @@ import Data.Unique (newUnique, hashUnique)
 import NoG
 import NoG.Types (updateSource)
 import NoG.Storage
+import NoG.Workspace.Conversion (publishCopy)
 import NoG.Workspace.Durability
 import NoG.Workspace.FileIO
 import NoG.Workspace.Transaction
