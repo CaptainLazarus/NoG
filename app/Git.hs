@@ -93,7 +93,12 @@ convert importing path args = do
       unless (checked { working = working pending } == pending)
         (fail "Imported history or files changed during conversion")
       putStrLn "Finalizing workspace metadata..."
-      _ <- updateWorkspace out pure >>= either fail pure
+      if checked == pending
+        then atomicWrite (out </> ".nog/state") (encodeRepo checked)
+        else do
+          putStrLn "Synchronizing edits made during conversion..."
+          _ <- updateWorkspace out pure >>= either fail pure
+          pure ()
       removeFile (out </> ".nog-importing")
       putStrLn ("Created " ++ out)
   else do
