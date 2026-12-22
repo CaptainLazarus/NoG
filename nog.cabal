@@ -44,5 +44,5 @@ executable nog
   import: defaults
   hs-source-dirs: app
   main-is: Main.hs
-  other-modules: Paths, Display, Git
+  other-modules: Paths, Display, Git, Git.Process, Git.Metadata, Git.Read
   build-depends: nog, process, text
