@@ -1,5 +1,5 @@
 module NoG.Transfer
-  ( extract, detach, attach ) where
+  ( extract, extractProject, detach, attach ) where
 
 import Control.Monad (foldM)
 import qualified Data.Map.Strict as M
@@ -13,13 +13,20 @@ import NoG.Types
 
 -- Extract the current membership, projecting shared commits once per workspace.
 extract :: String -> ProjectId -> Repo -> Result Repo
-extract ns p r = do
+extract ns p r = extractWith ns p (subtree (working r) p) r
+
+-- Project only the selected project, leaving descendant projects for their
+-- own repositories during separate Git export.
+extractProject :: String -> ProjectId -> Repo -> Result Repo
+extractProject ns p r = extractWith ns p (S.singleton p) r
+
+extractWith :: String -> ProjectId -> S.Set ProjectId -> Repo -> Result Repo
+extractWith ns p ids r = do
   clean r
   require (not (null ns) && ns /= workspace r && all ((/= ns) . fst) (M.keys (graph r)))
           "Use a fresh workspace identifier"
   t <- lookupE p (projects s)
-  let ids = subtree s p
-      relevant = M.filter (not . S.disjoint ids . changed) (graph r)
+  let relevant = M.filter (not . S.disjoint ids . changed) (graph r)
       mapping = M.fromList (zip (M.keys relevant) [(ns,i) | i <- [1..]])
       refs = M.mapMaybe (`M.lookup` mapping) . flip M.restrictKeys ids
       projectFrame f =

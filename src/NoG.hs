@@ -5,7 +5,7 @@ module NoG
   , Repo, root, workspace, serial, working, base, graph, mergeParents, branches, selections, detached
   , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles, projectPaths
   , subtree, validate, commit, history, checkout, active, branch, switch, override, inherit
-  , extract, detach, attach
+  , extract, extractProject, detach, attach
   ) where
 
 import NoG.Branch

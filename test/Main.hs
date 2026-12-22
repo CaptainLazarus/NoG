@@ -85,6 +85,9 @@ checkModel = do
   roundTrip <- switch "r" "release" mainR >>= switch "r" "main"
   check "pin leaked into main" (working roundTrip == working mainR)
   (parentRepo,child) <- detach "remote" "p" "Tester" now both
+  projected <- extractProject "project" "p" both
+  check "project projection excludes descendants" (M.keys (projects (working projected)) == ["p"] &&
+    M.null (files (working projected)))
   check "privacy" (all (M.notMember "c" . projects . tree . recorded) (graph child))
   updated <- put "a" "remote" child >>= save "a"
   joined <- attach "r" updated "Tester" now parentRepo
