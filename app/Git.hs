@@ -76,19 +76,23 @@ convert importing path args = do
     ns <- fresh
     top <- fresh
     now <- getCurrentTime
+    putStrLn "Loading Git history..."
     inputs <- timed "read Git histories" (mapM (readSource src top) dirs)
     let sources = map fst inputs
         edits = [(p,f,v) | (Source p _ _ _ _,changes) <- inputs, (f,v) <- changes]
         applyEdits initial = foldM (\acc (p,f,v) -> editFile p f v acc) initial edits
     r <- timed "assemble NoG history" (either fail pure (assemble ns top (takeFileName src) now sources))
     pending <- either fail pure (applyEdits r)
+    putStrLn "History loaded. Assembling the NoG workspace..."
     putStrLn ("Importing history and tracked files from " ++ show (length dirs) ++ " Git repositories. Untracked and ignored files stay in the source.")
     if dry then putStrLn "Dry run complete. No files written."
     else do
       importCopy pending (zip dirs sources) out
+      putStrLn "Verifying imported workspace files..."
       checked <- timed "verify imported workspace" (inspectWorkspace out >>= either fail pure)
       unless (checked { working = working pending } == pending)
         (fail "Imported history or files changed during conversion")
+      putStrLn "Finalizing workspace metadata..."
       _ <- updateWorkspace out pure >>= either fail pure
       removeFile (out </> ".nog-importing")
       putStrLn ("Created " ++ out)
@@ -113,7 +117,8 @@ importCopy r inputs out = do
   createDirectory meta
   writeFile (meta </> "commits") (unlines [show (n,p,h) | (n,(p,h)) <- zip [1::Int ..] provenance])
   writeFile (meta </> "modes") (unlines [show row | row <- modes])
-  forM_ inputs $ \(dir,Source p rel b heads _) -> do
+  forM_ (zip [1 :: Int ..] inputs) $ \(repositoryNumber,(dir,Source p rel b heads _)) -> do
+    putStrLn ("Saving Git bundle " ++ show repositoryNumber ++ "/" ++ show (length inputs) ++ " from " ++ dir ++ "...")
     let bundle = meta </> p <.> "bundle"
     void (git dir ["bundle","create",bundle,"HEAD","--branches","--tags"])
     saved <- git dir ["bundle","list-heads",bundle] >>= decode
@@ -128,6 +133,7 @@ importCopy r inputs out = do
       exists <- doesFileExist (out </> mount </> file)
       when exists (setGitMode (out </> mount </> file) mode)
     writeFile (meta </> p <.> "source") (show (dir,rel,b,heads) ++ "\n")
+    putStrLn ("Saved Git bundle from " ++ dir)
 
 prepareImportCopy :: FilePath -> [FilePath] -> FilePath -> IO ()
 prepareImportCopy src dirs out = do
