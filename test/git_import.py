@@ -26,6 +26,12 @@ def run(base):
     call(copy, "nog", "switch", "main")
     assert (copy / ".nog/state").read_bytes().startswith(b"NoG-v2\n")
 
+    feedback = call(base, "nog", "import", "git", "Git", "--output", "feedback-copy")
+    assert "Copied tracked files to" in feedback
+    assert "Reading history [" in feedback and "100%" in feedback
+    assert "Finalizing workspace metadata" in feedback
+    assert not (base / "feedback-copy/.nog-importing").exists()
+
     (src / "test file").unlink()
     (src / "main").write_text("pending")
     dirty = snapshot(src)
