@@ -3,9 +3,9 @@ module NoG.Storage (encodeRepo, decodeRepo, validateRepo) where
 
 import Control.Monad (unless, forM_)
 import Data.Binary (Binary, get, put)
-import Data.Binary.Get (runGetOrFail)
+import Data.Binary.Get (Get, runGetOrFail)
 import Data.Binary.Put (runPut)
-import NoG.Types (getV1, ProjectTree, MergeParents, Snapshot(..), Frame(..), Commit(..), Repo(..))
+import NoG.Types (ProjectTree, MergeParents, Snapshot(..), Frame(..), Commit(..), Repo(..))
 import qualified Data.ByteString.Lazy as L
 import qualified Data.ByteString.Lazy.Char8 as C
 import qualified Data.ByteString as B
@@ -18,6 +18,7 @@ import NoG.Path (reserved)
 import GHC.Generics (Generic)
 import Text.Read (readMaybe)
 import Data.Time (UTCTime)
+import Data.Char (ord)
 
 v1, v2, v3 :: L.ByteString
 v1 = C.pack "NoG-v1\n"
@@ -44,6 +45,57 @@ instance Binary StoredFrame
 instance Binary StoredCommit
 instance Binary StoredRepo
 
+-- v1/v2 used boxed String payloads. Keep a decoding-only representation so an
+-- existing workspace can be opened and rewritten in the compact v3 format.
+data LegacySnapshot = LegacySnapshot ProjectTree (M.Map (ProjectId,FilePath) String)
+  deriving (Generic)
+data LegacyFrame = LegacyFrame LegacySnapshot (M.Map ProjectId CommitId)
+  deriving (Generic)
+data LegacyCommit = LegacyCommit CommitId (M.Map ProjectId CommitId) (S.Set ProjectId)
+  LegacyFrame String String String
+  deriving (Generic)
+data LegacyRepo = LegacyRepo String String Int LegacySnapshot LegacyFrame
+  (M.Map CommitId LegacyCommit) (M.Map (ProjectId,Branch) LegacyFrame)
+  (M.Map ProjectId Branch) Bool MergeParents (Maybe Int)
+  deriving (Generic)
+
+instance Binary LegacySnapshot
+instance Binary LegacyFrame
+instance Binary LegacyCommit
+instance Binary LegacyRepo
+
+getLegacyV1 :: Get LegacyRepo
+getLegacyV1 = do
+  (p,ns,n,w,b) <- get
+  (g,bs,pins,d) <- get
+  pure (LegacyRepo p ns n w b g bs pins d M.empty Nothing)
+
+getLegacyV2 :: Get LegacyRepo
+getLegacyV2 = do
+  LegacyRepo p ns n w b g bs pins d _ source <- getLegacyV1
+  merges <- get
+  pure (LegacyRepo p ns n w b g bs pins d merges source)
+
+legacyBytes :: String -> Content
+legacyBytes = B.pack . map (fromIntegral . ord)
+
+restoreLegacySnapshot :: LegacySnapshot -> Snapshot
+restoreLegacySnapshot (LegacySnapshot ps fs) = Snapshot ps (M.map legacyBytes fs)
+
+restoreLegacyFrame :: LegacyFrame -> Frame
+restoreLegacyFrame (LegacyFrame s ts) = Frame (restoreLegacySnapshot s) ts
+
+restoreLegacyRepo :: LegacyRepo -> Result Repo
+restoreLegacyRepo (LegacyRepo p ns n w b gs bs pins d merges source) = do
+  graph' <- M.traverseWithKey restoreCommit gs
+  let branches' = M.map restoreLegacyFrame bs
+  pure (Repo p ns n (restoreLegacySnapshot w) (restoreLegacyFrame b)
+        graph' branches' pins d merges source)
+  where
+    restoreCommit _ (LegacyCommit o prev ids frame a t m) = do
+      stamp <- maybe (Left "Invalid timestamp") Right (readMaybe t :: Maybe UTCTime)
+      pure (Commit o prev ids (restoreLegacyFrame frame) a stamp m)
+
 snapshots :: Repo -> [Snapshot]
 snapshots r = working r : tree (base r) :
   [ tree (recorded c) | c <- M.elems (graph r) ] ++
@@ -60,11 +112,11 @@ storedRepo r =
   let contents = S.toList (S.fromList [ value | s <- snapshots r, value <- M.elems (files s) ])
       ids = M.fromList (zip contents [0..])
       frame = storedFrame ids
-      commit c = StoredCommit (origin c) (previous c) (changed c) (frame (recorded c))
+      storedCommit c = StoredCommit (origin c) (previous c) (changed c) (frame (recorded c))
           (author c) (show (timestamp c)) (message c)
       sr = StoredRepo (root r) (workspace r) (serial r)
              (storedSnapshot ids (working r)) (frame (base r))
-             (M.map commit (graph r)) (M.map frame (branches r))
+             (M.map storedCommit (graph r)) (M.map frame (branches r))
              (selections r) (detached r) (mergeParents r) (updateSource r)
   in (contents, sr)
 
@@ -105,8 +157,8 @@ decodeRepo bytes = do
        then case runGetOrFail get body of
               Right (rest,_,(contents,stored)) | L.null rest -> restoreRepo contents stored
               _ -> Left "Malformed or incomplete NoG state"
-       else case runGetOrFail (if header == v1 then getV1 else get) body of
-              Right (rest,_,r) | L.null rest -> Right r
+       else case runGetOrFail (if header == v1 then getLegacyV1 else getLegacyV2) body of
+              Right (rest,_,r) | L.null rest -> restoreLegacyRepo r
               _ -> Left "Malformed or incomplete NoG state"
     of Right r -> validateRepo r >> pure r
        Left err -> Left err
