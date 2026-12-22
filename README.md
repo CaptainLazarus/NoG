@@ -44,8 +44,25 @@ creates or promotes a nested project. Use `nog add` to track new files.
 It reads directories recursively and skips symlinks, metadata and nested
 repositories. There is no staging area. Further edits and deletions of
 tracked files are included automatically when you commit their project.
-`nog status` shows changes across the workspace. A question mark means
-untracked. Set `NOG_AUTHOR` to override the current OS username.
+`nog add` summarizes newly tracked files and counts each path once. Use
+`nog add --quiet .` to suppress the summary or `nog add -- --quiet` to track
+a file named `--quiet`. Set `NOG_AUTHOR` to override the current OS username.
+
+`nog status` shows one line per project in the selected subtree. Each line
+counts only that project's own files. Use `nog status --details` to see paths.
+
+```text
+.  [main]  clean
+CubeSat  [main]  1 modified, 2 untracked
+Parser  [experiment (pinned)]  1 added
+```
+
+For scripts, `nog status --porcelain` prints only changes and is silent when
+clean. Each line starts with a code and two spaces, followed by a path
+relative to the workspace root. Codes are `A` added, `M` modified, `D` deleted,
+`?` untracked, `N` new project and `R` moved project. A move lists the old and
+new paths separated by a tab. Paths escape backslash, tab, carriage return
+and newline as `\\`, `\t`, `\r` and `\n`.
 
 Commands default to the nearest project containing your current directory.
 Use `nog -p PATH COMMAND` to select a project explicitly. Paths are relative

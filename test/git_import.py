@@ -31,8 +31,8 @@ def run(base):
     call(base, "nog", "import", "git", "Git", "--output", "pending")
     assert (base / "pending/main").read_text() == "pending"
     assert not (base / "pending/test file").exists()
-    assert "D  test file" in call(base / "pending", "nog", "status")
-    assert "M  main" in call(base / "pending", "nog", "status")
+    assert "1 modified, 1 deleted" in call(base / "pending", "nog", "status")
+    assert call(base / "pending", "nog", "status", "--porcelain") == "M  main\nD  test file"
     assert snapshot(src) == dirty
 
     call(src, "git", "add", "main")

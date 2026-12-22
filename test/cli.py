@@ -40,23 +40,36 @@ with TemporaryDirectory() as tmp:
     (lab / "link").symlink_to(parser)
     nog("add", "link/source file", ok=False)
     nog("add", "Parser", "missing", ok=False)
-    assert "?  Parser/source file" in nog("status")
-    nog("add", "root file", "Parser", "Satellite/sim")
+    assert "?  Parser/source file" in nog("status", "--details")
+    assert "N  Parser\n" in nog("status", "--porcelain")
+    assert nog("add", "root file", "Parser", "Parser/source file", "Satellite/sim") == \
+        "Tracked 3 files across 3 projects\n"
+    assert nog("add", "Parser") == "No new files to track.\n"
+    assert "Parser  [main]  new project, 1 added" in nog("status")
     first = nog("commit", "-m", "initial").split()[-1]
     assert first in nog("log", cwd=parser)
-    assert "?  notes" in nog("status")
+    assert nog("status", "--porcelain") == "?  notes\n"
+    assert nog("status", "--porcelain", cwd=parser) == ""
+    assert nog("status", cwd=parser) == "Parser  [main]  clean\n"
+    nog("status", "--details", "--porcelain", ok=False)
     root_file.write_text("root edit")
     src.write_text("edit")
     sim.write_text("pending")
-    child_status = nog("status", cwd=parser)
+    child_status = nog("status", "--details", cwd=parser)
     assert "M  Parser/source file" in child_status
     assert "root file" not in child_status
-    root_status = nog("status")
+    assert nog("status").splitlines() == [
+        ".  [main]  1 modified, 1 untracked",
+        "Parser  [main]  1 modified",
+        "Satellite  [main]  1 modified",
+    ]
+    assert nog("-p", "Parser", "status", "--porcelain") == "M  Parser/source file\n"
+    root_status = nog("status", "--details")
     assert "M  root file" in root_status
     assert "M  Parser/source file" in root_status
     nog("commit", "-m", "parser only", cwd=parser)
     assert "parser only" not in nog("-p", "Satellite", "log")
-    assert "M  Satellite/sim" in nog("status")
+    assert "M  Satellite/sim" in nog("status", "--details")
     nog("checkout", first, ok=False)
     nog("commit", "-m", "both")
     nog("checkout", first)
@@ -72,6 +85,7 @@ with TemporaryDirectory() as tmp:
     assert src.read_text() == "edit"
     nog("-p", "Parser", "rename", "Compiler")
     nog("-p", "Compiler", "move", "Satellite")
+    assert nog("status", "--porcelain") == "R  Parser\tSatellite/Compiler\n?  notes\n"
     nog("commit", "-m", "move")
     child = "Satellite/Compiler"
     nog("-p", child, "extract", "../copy")
@@ -92,10 +106,16 @@ with TemporaryDirectory() as tmp:
     empty.mkdir()
     nog("init", cwd=empty)
     (empty / "a").write_text("a")
-    nog("add", ".", cwd=empty)
+    assert nog("add", "--quiet", ".", cwd=empty) == ""
+    assert nog("add", "--quiet", "missing", cwd=empty, ok=False)
+    assert nog("status", "--porcelain", cwd=empty) == "N  .\nA  a\n"
     nog("commit", "-m", "hello", cwd=empty)
     (empty / "a").unlink()
     nog("commit", "-m", "removed", cwd=empty)
     nog("checkout", "1", cwd=empty)
     assert (empty / "a").read_text() == "a"
+    (empty / "tab\tline\nslash\\").touch()
+    assert nog("status", "--porcelain", cwd=empty) == "?  tab\\tline\\nslash\\\\\n"
+    (empty / "--quiet").touch()
+    assert nog("add", "--", "--quiet", cwd=empty) == "Tracked 1 file across 1 project\n"
     print("CLI lifecycle passed")

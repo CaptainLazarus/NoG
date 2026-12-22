@@ -1,13 +1,13 @@
-module Display (status, projectsView, logView, branchView, commitId, location) where
+module Display (StatusMode(..), status, addSummary, projectsView, logView, branchView, commitId, location) where
 
-import Control.Monad (forM_, unless, when)
-import Data.List (sortOn)
+import Control.Monad (forM_, when)
+import Data.List (intercalate, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import System.FilePath ((</>))
 import Data.Time (formatTime, defaultTimeLocale)
 import NoG
-import Paths (scan)
+import Paths (owner, scan)
 
 commitId :: CommitId -> String
 commitId (ns,n) = ns ++ ":" ++ show n
@@ -41,36 +41,69 @@ logView r ids = do
     putStrLn (commitId k ++ "  " ++ message c)
     putStrLn ("  " ++ author c ++ "  " ++ formatTime defaultTimeLocale "%F %T UTC" (timestamp c))
 
-status :: FilePath -> Repo -> ProjectId -> IO ()
-status dir r p = do
-  putStrLn ("Project " ++ location r p ++ "  [" ++ selection r p ++ "]")
+addSummary :: [(ProjectId, FilePath)] -> String
+addSummary [] = "No new files to track."
+addSummary entries = "Tracked " ++ count (length entries) "file" ++ " across " ++
+  count (S.size (S.fromList (map fst entries))) "project"
+  where count n noun = show n ++ " " ++ noun ++ if n == 1 then "" else "s"
+
+data StatusMode = Summary | Details | Porcelain
+
+status :: StatusMode -> FilePath -> Repo -> ProjectId -> IO ()
+status mode dir r p = do
   let before = tree (base r)
       after = working r
       ids = subtree after p
       paths = projectPaths after
       prior = projectPaths before
-      old = scopedFiles before ids
-      new = scopedFiles after ids
-      scopedPaths = M.filterWithKey (\q _ -> S.member q ids) paths
-      mount = M.findWithDefault "" p paths
-  forM_ (M.toList scopedPaths) $ \(q,path) -> case M.lookup q prior of
-    Nothing -> putStrLn ("  new project  " ++ location r q)
-    Just prev -> when (prev /= path) (putStrLn ("  moved project  " ++ prev ++ " -> " ++ path))
-  forM_ (M.keysSet old <> M.keysSet new) $ \path -> do
-    let a = M.lookup path old
-        b = M.lookup path new
-        flag = case (a,b) of
-          (Nothing,_) -> "A"
-          (_,Nothing) -> "D"
-          _ -> "M"
-    when (a /= b) (putStrLn ("  " ++ flag ++ "  " ++ path))
-  when (old == new && all (\(q,path) -> M.lookup q prior == Just path) (M.toList scopedPaths))
-    (putStrLn "Tracked files and projects are clean.")
-  entries <- scan dir mount
-  forM_ entries $ \path -> unless (M.member path new) (putStrLn ("  ?  " ++ path))
-
-scopedFiles :: Snapshot -> S.Set ProjectId -> M.Map FilePath String
-scopedFiles snap ids =
-  M.fromList [(paths M.! q </> f,v) | ((q,f),v) <- M.toList
-    (M.filterWithKey (\(q,_) _ -> S.member q ids) (files snap))]
-  where paths = projectPaths snap
+      mounts = sortOn snd (M.toList (M.restrictKeys paths ids))
+      label "" = "."
+      label path = path
+      structure q path = case M.lookup q prior of
+        Nothing -> ["new project"]
+        Just prev -> ["moved from " ++ prev | prev /= path]
+      -- Compare local file keys so moving a project doesn't count every
+      -- file in it as both a deletion and an addition.
+      old = files before
+      new = files after
+      tracked = [(q,flag,paths M.! q </> f)
+                | key@(q,f) <- S.toList (M.keysSet old <> M.keysSet new), S.member q ids
+                , let a = M.lookup key old, let b = M.lookup key new, a /= b
+                , let flag = case (a,b) of
+                        (Nothing,_) -> 'A'
+                        (_,Nothing) -> 'D'
+                        _ -> 'M']
+      known = S.fromList [paths M.! q </> f | (q,f) <- M.keys new, S.member q ids]
+  entries <- scan dir (paths M.! p)
+  let changes = tracked ++ [(fst (owner r path),'?',path) | path <- entries, S.notMember path known]
+      counts = M.fromListWith (+) [((q,flag),1::Int) | (q,flag,_) <- changes]
+      summary q path = case structure q path ++ totals of
+        [] -> "clean"
+        items -> intercalate ", " items
+        where totals = [show n ++ " " ++ word
+                       | (flag,word) <- [('A',"added"),('M',"modified"),('D',"deleted"),('?',"untracked")]
+                       , Just n <- [M.lookup (q,flag) counts]]
+      rows prefix format = forM_ (sortOn (\(_,_,path) -> path) changes) $ \(_,flag,path) ->
+        putStrLn (prefix ++ [flag] ++ "  " ++ format path)
+  case mode of
+    Summary -> forM_ mounts $ \(q,path) ->
+      putStrLn (label path ++ "  [" ++ selection r q ++ "]  " ++ summary q path)
+    Details -> do
+      putStrLn ("Project " ++ location r p ++ "  [" ++ selection r p ++ "]")
+      forM_ mounts $ \(q,path) -> forM_ (structure q path) $ \change ->
+        putStrLn ("  " ++ label path ++ "  " ++ change)
+      rows "  " id
+      when (null changes && all (\(q,path) -> null (structure q path)) mounts)
+        (putStrLn "Tracked files and projects are clean.")
+    Porcelain -> do
+      forM_ mounts $ \(q,path) -> case M.lookup q prior of
+        Nothing -> putStrLn ("N  " ++ escape (label path))
+        Just prev -> when (prev /= path) (putStrLn ("R  " ++ escape prev ++ "\t" ++ escape path))
+      rows "" escape
+  where
+    escape = concatMap encode
+    encode '\\' = "\\\\"
+    encode '\n' = "\\n"
+    encode '\r' = "\\r"
+    encode '\t' = "\\t"
+    encode c = [c]

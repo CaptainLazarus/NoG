@@ -28,8 +28,8 @@ usage = unlines
   , "  nog export git DIR (--dry-run | --output NEW_DIR)"
   , "    add --separate [--depth N | --all] [--root] for one Git repo per project"
   , "  nog init [DIR]               Create a workspace or nested project"
-  , "  nog add PATH...              Track files or directories recursively"
-  , "  nog status                   Show workspace changes (A, M, D, ? untracked)"
+  , "  nog add [--quiet] PATH...    Track files or directories recursively"
+  , "  nog status                   Summarize each project (--details or --porcelain)"
   , "  nog projects                 List project paths, branches and pins"
   , "  nog commit [--all] -m MSG    Commit this project and inherited children"
   , "  nog log                      Show this subtree's history"
@@ -58,8 +58,19 @@ commandUsage command = case command of
   "import" -> importHelp
   "export" -> exportHelp
   "init" -> "Usage: nog init [DIR]\nCreate a NoG workspace or nested project.\n"
-  "add" -> "Usage: nog add PATH...\nTrack files or directories recursively.\n"
-  "status" -> "Usage: nog status\nShow tracked changes and untracked files in the selected project scope.\n"
+  "add" -> unlines
+    [ "Usage: nog add [--quiet] [--] PATH..."
+    , "Track files recursively and summarize newly tracked files and projects."
+    , "  -q, --quiet       suppress the summary, keeping errors visible"
+    , "  --                treat remaining arguments as paths"
+    ]
+  "status" -> unlines
+    [ "Usage: nog status [--details | --porcelain]"
+    , "Show counts for the selected project and each descendant."
+    , "  --details         list individual files and project changes"
+    , "  --porcelain       print changes only, one record per line for scripts"
+    , "A added, M modified, D deleted, ? untracked, N new project, R moved project"
+    ]
   "projects" -> "Usage: nog projects\nList project paths, branches, and pins.\n"
   "commit" -> "Usage: nog commit [--all] -m MESSAGE\nCommit this project, optionally including pinned children.\n"
   "log" -> "Usage: nog log\nShow the selected project's history.\n"
@@ -115,7 +126,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.0.8"
+dispatch ["--version"] = putStrLn "nog 0.1.0.9"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export"] =
@@ -186,17 +197,26 @@ workspaceCommand target args = do
         putStrLn ("Exported to " ++ out)
         when remove (update (fmap fst . detach ns p who now) >>= saved)
   case args of
-    ["status"] -> status dir r p
+    ["status"] -> status Summary dir r p
+    ["status","--details"] -> status Details dir r p
+    ["status","--porcelain"] -> status Porcelain dir r p
+    "status":_ -> problem (commandUsage "status")
     ["projects"] -> projectsView r
-    "add":paths | not (null paths) -> do
-      let collect path = do
+    "add":opts -> do
+      let (options,literal) = break (== "--") opts
+          isQuiet arg = arg == "--quiet" || arg == "-q"
+          quiet = any isQuiet options
+          paths = filter (not . isQuiet) options ++ drop 1 literal
+          collect path = do
             rel <- relative dir path
             candidates <- scan dir rel
             when (null candidates) (problem ("No eligible files in " ++ path))
             pure candidates
+      when (null paths) (problem (commandUsage "add"))
       entries <- S.toList . S.fromList . concat <$> mapM collect paths
-      _ <- trackFiles dir (map (owner r) entries) >>= run
-      mapM_ (putStrLn . ("Tracked " ++)) entries
+      let keys = map (owner r) entries
+      _ <- trackFiles dir keys >>= run
+      unless quiet (putStrLn (addSummary (filter (\key -> M.notMember key (files (working r))) keys)))
     "commit":opts -> do
       (scope,msg) <- parseCommit opts
       when (M.null (graph r) && p /= root r) (problem "Make the first commit from the root project.")
