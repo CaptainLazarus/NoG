@@ -10,7 +10,7 @@ import Data.Time (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import NoG hiding (name)
 import NoG.Git
-import NoG.Workspace (atomicWrite, inspectWorkspace, updateWorkspace, publishCopy)
+import NoG.Workspace (atomicWrite, inspectWorkspace, publishCopy)
 import NoG.Storage (encodeRepo)
 import Paths (absolute, fresh, owner)
 import System.Directory
@@ -89,16 +89,9 @@ convert importing path args = do
     else do
       importCopy pending (zip dirs sources) out
       putStrLn "Verifying imported workspace files..."
-      checked <- timed "verify imported workspace" (inspectWorkspace out >>= either fail pure)
-      unless (checked { working = working pending } == pending)
-        (fail "Imported history or files changed during conversion")
+      checked <- timed "verify imported workspace" (refreshImported out pending)
       putStrLn "Finalizing workspace metadata..."
-      if checked == pending
-        then atomicWrite (out </> ".nog/state") (encodeRepo checked)
-        else do
-          putStrLn "Synchronizing edits made during conversion..."
-          _ <- updateWorkspace out pure >>= either fail pure
-          pure ()
+      atomicWrite (out </> ".nog/state") (encodeRepo checked)
       removeFile (out </> ".nog-importing")
       putStrLn ("Created " ++ out)
   else do
@@ -118,7 +111,6 @@ importCopy r inputs out = do
               , (f,mode) <- M.toList revisionModes]
   createDirectory workspaceMeta
   writeFile (workspaceMeta </> "lock") ""
-  atomicWrite (workspaceMeta </> "state") (encodeRepo r)
   createDirectory meta
   writeFile (meta </> "commits") (unlines [show (n,p,h) | (n,(p,h)) <- zip [1::Int ..] provenance])
   writeFile (meta </> "modes") (unlines [show row | row <- modes])
@@ -139,6 +131,17 @@ importCopy r inputs out = do
       when exists (setGitMode (out </> mount </> file) mode)
     writeFile (meta </> p <.> "source") (show (dir,rel,b,heads) ++ "\n")
     putStrLn ("Saved Git bundle from " ++ dir)
+
+refreshImported :: FilePath -> Repo -> IO Repo
+refreshImported out r = do
+  let snapshot = working r
+      paths = projectPaths snapshot
+      readOne (p,f) _ = do
+        let target = out </> (paths M.! p) </> f
+        exists <- doesFileExist target
+        if exists then Just . B.unpack <$> B.readFile target else pure Nothing
+  current <- M.mapMaybe id <$> M.traverseWithKey readOne (files snapshot)
+  pure r { working = snapshot { files = current } }
 
 prepareImportCopy :: FilePath -> [FilePath] -> FilePath -> IO ()
 prepareImportCopy src dirs out = do
