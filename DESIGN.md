@@ -26,6 +26,14 @@ remains available even when formats cannot represent the same information.
 Report unsupported input explicitly. Destructive operations require a
 separate, deliberate choice.
 
+The default Git import remains copy-based and works on ordinary Linux
+filesystems. A future in-place adoption mode must be explicit, for example
+`--in-place`, and must define how NoG metadata coexists with the existing Git
+worktrees and how recovery restores the pre-conversion state. Reflink or
+copy-on-write cloning may reduce the initial disk cost where the filesystem
+supports it, but it is an optional optimization and never a correctness
+requirement.
+
 ## Three structures
 
 | Structure | What it records |
