@@ -106,7 +106,10 @@ Import must:
   times, messages, parent lists, and pending staged/unstaged file changes;
 - preserve source provenance through bundles and metadata in `.nog/git`;
 - reject unsupported entries explicitly;
-- publish only a fully verified fresh destination.
+- copy current tracked files to a fresh destination before loading history;
+  history metadata is written afterward and the final destination is reported
+  complete only after verification. Edits made to ordinary destination files
+  during loading are preserved; other `nog` commands must wait for completion.
 
 Export must:
 

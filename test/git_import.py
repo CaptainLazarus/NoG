@@ -16,6 +16,7 @@ def run(base):
     assert snapshot(src) == original
 
     copy = base / "copy"
+    assert not (copy / ".nog-importing").exists()
     assert (copy / "test file").read_bytes() == bytes(range(256))
     assert copy.joinpath("run.sh").stat().st_mode & 0o111
     assert not (copy / "untracked").exists()

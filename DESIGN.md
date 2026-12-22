@@ -24,9 +24,10 @@ Conversions are non-destructive and reversible by default. Discovery and
 dry runs are read-only. Imports and exports create independent copies in
 fresh destinations. Never rewrite the source, its working files or its
 metadata, and never overwrite an existing destination. Keep provenance
-with the copy. Verify a staged conversion before publishing it. On failure,
-discard only the staging area created for that operation. The original
-remains available even when formats cannot represent the same information.
+with the copy. Imports make the current tracked files visible first, then
+load history into the destination metadata; a `.nog-importing` marker remains
+if conversion fails. The original remains available even when formats cannot
+represent the same information.
 Report unsupported input explicitly. Destructive operations require a
 separate, deliberate choice.
 

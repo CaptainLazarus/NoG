@@ -10,7 +10,8 @@ import Data.Time (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import NoG hiding (name)
 import NoG.Git
-import NoG.Workspace
+import NoG.Workspace (atomicWrite, inspectWorkspace, updateWorkspace, publishCopy)
+import NoG.Storage (encodeRepo)
 import Paths (absolute, fresh, owner)
 import System.Directory
 import System.Exit (ExitCode(..))
@@ -20,7 +21,7 @@ import System.Process
 import Text.Read (readMaybe)
 import Git.Metadata
 import Git.Process (command, git, decode, encode, line)
-import Git.Read (findRepos, localRefs, discoverGit, treeEntries, readTree, readSource)
+import Git.Read (findRepos, localRefs, discoverGit, trackedPaths, treeEntries, readTree, readSource)
 import Timing (timed)
 
 convert :: Bool -> FilePath -> [String] -> IO ()
@@ -66,6 +67,12 @@ convert importing path args = do
   if importing then do
     dirs <- timed "discover" (findRepos recursive src)
     when (null dirs) (fail "No Git repositories found. Try --recursive on a parent directory.")
+    out <- case dest of
+      Just path' | not dry -> do
+        prepareImportCopy src dirs path'
+        putStrLn ("Copied tracked files to " ++ path' ++ ". Loading Git history...")
+        pure path'
+      _ -> pure ""
     ns <- fresh
     top <- fresh
     now <- getCurrentTime
@@ -76,11 +83,15 @@ convert importing path args = do
     r <- timed "assemble NoG history" (either fail pure (assemble ns top (takeFileName src) now sources))
     pending <- either fail pure (applyEdits r)
     putStrLn ("Importing history and tracked files from " ++ show (length dirs) ++ " Git repositories. Untracked and ignored files stay in the source.")
-    finish $ \out -> do
-      importCopy r (zip dirs sources) out
-      unless (null edits) (void (updateWorkspace out applyEdits >>= either fail pure))
+    if dry then putStrLn "Dry run complete. No files written."
+    else do
+      importCopy pending (zip dirs sources) out
       checked <- timed "verify imported workspace" (inspectWorkspace out >>= either fail pure)
-      unless (checked == pending) (fail "Imported state or files failed verification")
+      unless (checked { working = working pending } == pending)
+        (fail "Imported history or files changed during conversion")
+      _ <- updateWorkspace out pure >>= either fail pure
+      removeFile (out </> ".nog-importing")
+      putStrLn ("Created " ++ out)
   else do
     r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
     if separate
@@ -89,13 +100,16 @@ convert importing path args = do
 
 importCopy :: Repo -> [(FilePath,Source)] -> FilePath -> IO ()
 importCopy r inputs out = do
-  _ <- exportWorkspace out r >>= either fail pure
-  let meta = out </> ".nog/git"
+  let workspaceMeta = out </> ".nog"
+      meta = workspaceMeta </> "git"
       items = [(p,rev) | (_,Source p _ _ _ revs) <- inputs, rev <- revs]
       provenance = [(p,h) | (p,Revision h _ _ _ _ _ _) <- items]
       modes = [(workspace r,n,p,f,mode)
               | (n,(p,Revision _ _ _ _ _ _ revisionModes)) <- zip [1::Int ..] items
               , (f,mode) <- M.toList revisionModes]
+  createDirectory workspaceMeta
+  writeFile (workspaceMeta </> "lock") ""
+  atomicWrite (workspaceMeta </> "state") (encodeRepo r)
   createDirectory meta
   writeFile (meta </> "commits") (unlines [show (n,p,h) | (n,(p,h)) <- zip [1::Int ..] provenance])
   writeFile (meta </> "modes") (unlines [show row | row <- modes])
@@ -110,8 +124,28 @@ importCopy r inputs out = do
       (fail "Git refs changed during conversion")
     currentTree <- treeEntries dir "HEAD"
     let mount = M.findWithDefault "" p (projectPaths (working r))
-    forM_ currentTree $ \(mode,_,file) -> setGitMode (out </> mount </> file) mode
+    forM_ currentTree $ \(mode,_,file) -> do
+      exists <- doesFileExist (out </> mount </> file)
+      when exists (setGitMode (out </> mount </> file) mode)
     writeFile (meta </> p <.> "source") (show (dir,rel,b,heads) ++ "\n")
+
+prepareImportCopy :: FilePath -> [FilePath] -> FilePath -> IO ()
+prepareImportCopy src dirs out = do
+  createDirectory out
+  writeFile (out </> ".nog-importing")
+    "NoG Git import is loading history. Editing ordinary files is safe; wait for completion before running nog commands there.\n"
+  forM_ dirs $ \dir -> do
+    paths <- trackedPaths dir
+    let mount = if dir == src then "" else makeRelative src dir
+    forM_ paths $ \file -> do
+      let source = dir </> file
+          target = out </> mount </> file
+      exists <- doesFileExist source
+      when exists $ do
+        createDirectoryIfMissing True (takeDirectory target)
+        copyFile source target
+        permissions <- getPermissions source
+        setPermissions target permissions
 
 exportGit :: FilePath -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
 exportGit src r finish = timed "export Git repository" (exportGitWithModes src r r finish)

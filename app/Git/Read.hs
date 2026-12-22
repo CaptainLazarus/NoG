@@ -1,5 +1,5 @@
 module Git.Read
-  ( findRepos, localRefs, discoverGit, treeEntries, BlobCache, readTree, readSource ) where
+  ( findRepos, localRefs, discoverGit, trackedPaths, treeEntries, BlobCache, readTree, readSource ) where
 
 import Control.Monad (forM_, forM, unless, when)
 import qualified Data.ByteString.Char8 as B
@@ -71,6 +71,13 @@ indexEntries bytes = filter ((/= "160000") . fst3) <$> forM (filter (not . B.nul
     _ -> fail "Invalid Git index entry")
   where
     fst3 (x,_,_) = x
+
+trackedPaths :: FilePath -> IO [FilePath]
+trackedPaths dir = do
+  entries <- indexEntries =<< git dir ["ls-files","--stage","-z"]
+  pure (map third entries)
+  where
+    third (_,_,path) = path
 
 safeGitPath :: FilePath -> IO ()
 safeGitPath f = when (isAbsolute f || any (`elem` [".","..",".git",".nog"]) (splitDirectories f))
