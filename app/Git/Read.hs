@@ -147,18 +147,23 @@ catFileBatch dir oids = do
     outputHandle <- maybe (fail "Missing Git batch output pipe") pure output
     hSetBinaryMode inputHandle True
     hSetBinaryMode outputHandle True
-    values <- forM oids $ \oid -> do
-      -- Drain each response before sending the next request. Writing the
-      -- entire request list first can fill both pipes and deadlock with Git.
-      B.hPutStr inputHandle (B.pack oid <> B.singleton '\n')
-      hFlush inputHandle
-      header <- B.hGetLine outputHandle
-      case words (B.unpack header) of
-        [returned,"blob",size] | returned == oid, Just n <- readMaybe size -> do
-          body <- B.hGet outputHandle n
-          _ <- B.hGet outputHandle 1
-          pure (oid,B.unpack body)
-        _ -> fail ("Invalid Git cat-file batch response for " ++ oid ++ ": " ++ show header)
+    let -- Keep requests bounded so Git cannot fill its output pipe before we
+        -- start draining it, while avoiding a flush and pipe round trip for
+        -- every individual blob.
+        chunks _ [] = []
+        chunks n xs = let (here,rest) = splitAt n xs in here : chunks n rest
+        readChunk batch = do
+          mapM_ (\oid -> B.hPutStr inputHandle (B.pack oid <> B.singleton '\n')) batch
+          hFlush inputHandle
+          forM batch $ \oid -> do
+            header <- B.hGetLine outputHandle
+            case words (B.unpack header) of
+              [returned,"blob",size] | returned == oid, Just n <- readMaybe size -> do
+                body <- B.hGet outputHandle n
+                _ <- B.hGet outputHandle 1
+                pure (oid,B.unpack body)
+              _ -> fail ("Invalid Git cat-file batch response for " ++ oid ++ ": " ++ show header)
+    values <- concat <$> mapM readChunk (chunks 64 oids)
     hClose inputHandle
     code <- waitForProcess ph
     unless (code == ExitSuccess) (fail "Git cat-file batch failed")
