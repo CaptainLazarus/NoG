@@ -3,18 +3,21 @@ module Git (discoverGit, convert) where
 import Control.Monad (foldM, forM_, forM, unless, when, void)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map.Strict as M
+import Data.List (intercalate)
+import Data.Maybe (fromMaybe)
 import Data.IORef
 import Data.Time (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import NoG hiding (name)
 import NoG.Git
 import NoG.Workspace
-import Paths (absolute, fresh)
+import Paths (absolute, fresh, owner)
 import System.Directory
 import System.Exit (ExitCode(..))
 import System.FilePath
 import System.IO
 import System.Process
+import Text.Read (readMaybe)
 import Git.Metadata
 import Git.Process (command, git, decode, encode, line)
 import Git.Read (findRepos, localRefs, discoverGit, treeEntries, readTree, readSource)
@@ -22,12 +25,24 @@ import Git.Read (findRepos, localRefs, discoverGit, treeEntries, readTree, readS
 convert :: Bool -> FilePath -> [String] -> IO ()
 convert importing path args = do
   src <- absolute path
-  let parse dry recursive output [] = pure (dry,recursive,output)
-      parse False rec out ("--dry-run":xs) = parse True rec out xs
-      parse dry False out ("--recursive":xs) | importing = parse dry True out xs
-      parse dry rec Nothing ("--output":out:xs) = parse dry rec (Just out) xs
-      parse _ _ _ _ = fail "Expected --dry-run or --output NEW_DIRECTORY"
-  (dry,recursive,output) <- parse False False Nothing args
+  let parse dry recursive output separate depth includeRoot includeAll [] =
+        pure (dry,recursive,output,separate,depth,includeRoot,includeAll)
+      parse False rec out sep dep root' all' ("--dry-run":xs) = parse True rec out sep dep root' all' xs
+      parse dry False out sep dep root' all' ("--recursive":xs) | importing = parse dry True out sep dep root' all' xs
+      parse dry rec Nothing sep dep root' all' ("--output":out:xs) = parse dry rec (Just out) sep dep root' all' xs
+      parse dry rec out False dep root' all' ("--separate":xs) | not importing = parse dry rec out True dep root' all' xs
+      parse dry rec out sep Nothing root' all' ("--depth":n:xs) | not importing =
+        case readMaybe n of
+          Just d | d >= 0 -> parse dry rec out sep (Just d) root' all' xs
+          _ -> fail "--depth requires a non-negative integer"
+      parse dry rec out sep dep False all' ("--root":xs) | not importing = parse dry rec out sep dep True all' xs
+      parse dry rec out sep dep root' False ("--all":xs) | not importing = parse dry rec out sep dep root' True xs
+      parse _ _ _ _ _ _ _ _ = fail "Expected --dry-run or --output NEW_DIRECTORY"
+  (dry,recursive,output,separate,depth,includeRoot,includeAll) <- parse False False Nothing False Nothing False False args
+  when (separate && importing) (fail "--separate is only supported for Git export")
+  when (includeAll && not separate) (fail "--all requires --separate")
+  when (includeRoot && not separate) (fail "--root requires --separate")
+  when (depth /= Nothing && not separate) (fail "--depth requires --separate")
   when (not dry && output == Nothing) (fail "Specify --output NEW_DIRECTORY or --dry-run")
   dest <- mapM absolute output
   forM_ dest $ \out -> do
@@ -60,7 +75,9 @@ convert importing path args = do
       unless (checked == pending) (fail "Imported state or files failed verification")
   else do
     r <- inspectWorkspace src >>= either fail pure
-    exportGit src r finish
+    if separate
+      then exportSeparate src r (fromMaybe 1 depth) includeRoot includeAll finish
+      else exportGit src r finish
 
 importCopy :: Repo -> [(FilePath,Source)] -> FilePath -> IO ()
 importCopy r inputs out = do
@@ -89,7 +106,15 @@ importCopy r inputs out = do
     writeFile (meta </> p <.> "source") (show (dir,rel,b,heads) ++ "\n")
 
 exportGit :: FilePath -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGit src r finish = do
+exportGit src r finish = exportGitWithModes src r r finish
+
+-- Export a project projection while resolving executable bits against the
+-- original mounted workspace paths.
+exportGitProjection :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
+exportGitProjection src source projected finish = exportGitWithModes src projected source finish
+
+exportGitWithModes :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
+exportGitWithModes src r modeSource finish = do
   unless (working r == tree (base r) && not (detached r))
     (fail "Select a branch and commit pending changes before export")
   let b = active r (root r)
@@ -112,7 +137,9 @@ exportGit src r finish = do
       headFrame (_,_, k:_) = recorded (graph r M.! k)
       headFrame (_,f,[]) = f
   modes <- readModeTable src
-  currentModes <- currentFileModes src r
+  currentModes <- if modeSource == r
+                    then currentFileModes src r
+                    else currentFileModesFrom src modeSource r
   putStrLn ("Exporting " ++ show (length order + length mixed) ++ " commits and root branches " ++ unwords (map (\(name,_,_) -> name) heads))
   finish $ \out -> do
     createDirectory out
@@ -197,3 +224,100 @@ exportGit src r finish = do
     escape '"' = "\\\""
     escape '\\' = "\\\\"
     escape c = [c]
+
+-- Export each selected project as its own Git repository. The projections
+-- retain NoG project IDs and origin IDs; only the Git object IDs are new.
+exportSeparate :: FilePath -> Repo -> Int -> Bool -> Bool
+               -> ((FilePath -> IO ()) -> IO ()) -> IO ()
+exportSeparate src source depth includeRoot includeAll finish = do
+  unless (working source == tree (base source) && not (detached source))
+    (fail "Select a branch and commit pending changes before export")
+  cwd <- getCurrentDirectory
+  let anchor = anchorProject src cwd source
+      distances = descendantDistances source anchor
+      selected = [p | (p,n) <- M.toList distances
+                    , (p == anchor && includeRoot) || (p /= anchor && (includeAll || n <= depth))]
+  when (null selected) (fail "No projects selected for separate export")
+  projections <- forM selected $ \p -> do
+    ns <- fresh
+    projected <- either fail pure (extractProject ns p source)
+    let mount = projectPaths (working source) M.! p
+        anchorMount = projectPaths (working source) M.! anchor
+        relativeMount = if null anchorMount then mount else makeRelative anchorMount mount
+        output = if p == anchor then "" else relativeMount
+    pure (p,output,projected)
+  putStrLn ("Exporting " ++ show (length projections) ++ " separate Git repositories from " ++ anchor)
+  finish $ \out -> do
+    let hasRoot = any (null . snd3) projections
+    unless hasRoot (createDirectory out)
+    forM_ (filter (null . snd3) projections ++ filter (not . null . snd3) projections) $ \(_,relativeMount,projected) -> do
+      let target = if null relativeMount then out else out </> relativeMount
+      unless (null relativeMount) (createDirectoryIfMissing True (takeDirectory target))
+      exportGitProjection src source projected (\write -> write target)
+    writeFile (out </> "nog-export.json") (manifest source anchor depth includeRoot includeAll projections)
+  where
+    snd3 (_,x,_) = x
+
+anchorProject :: FilePath -> FilePath -> Repo -> ProjectId
+anchorProject src cwd r =
+  let rel = makeRelative src cwd
+  in if isAbsolute rel || rel == ".." || any (== "..") (splitDirectories rel)
+       then root r
+       else fst (owner r (if rel == "." then "" else rel))
+
+descendantDistances :: Repo -> ProjectId -> M.Map ProjectId Int
+descendantDistances r anchor =
+  let ps = projects (working r)
+      children = M.fromListWith (++) [(q,[p]) | (p,pr) <- M.toList ps, Just q <- [parent pr]]
+      visit seen [] = seen
+      visit seen ((p,n):rest)
+        | M.member p seen = visit seen rest
+        | otherwise = visit (M.insert p n seen)
+            (rest ++ [(q,n + 1) | q <- M.findWithDefault [] p children])
+  in visit M.empty [(anchor,0)]
+
+manifest :: Repo -> ProjectId -> Int -> Bool -> Bool
+         -> [(ProjectId,FilePath,Repo)] -> String
+manifest source anchor depth includeRoot includeAll entries =
+  unlines
+    [ "{"
+    , "  \"format\": \"nog-separate-git-v1\","
+    , "  \"workspace_id\": " ++ jsonString (workspace source) ++ ","
+    , "  \"anchor_project\": " ++ jsonString anchor ++ ","
+    , "  \"depth\": " ++ show depth ++ ","
+    , "  \"include_root\": " ++ jsonBool includeRoot ++ ","
+    , "  \"include_all\": " ++ jsonBool includeAll ++ ","
+    , "  \"projects\": ["
+    , intercalate ",\n" (map projectEntry entries)
+    , "  ],"
+    , "  \"commits\": ["
+    , intercalate ",\n" (map commitEntry (concatMap (M.toList . graph . thd3) entries))
+    , "  ]"
+    , "}"
+    ]
+  where
+    projectEntry (p,path,r) = "    {\"id\": " ++ jsonString p
+      ++ ", \"path\": " ++ jsonString path
+      ++ ", \"parent_id\": " ++ maybe "null" jsonString (parent =<< M.lookup p (projects (working source)))
+      ++ ", \"branch\": " ++ jsonString (active r (root r))
+      ++ ", \"projection_workspace_id\": " ++ jsonString (workspace r) ++ "}"
+    commitEntry (k,c) = "    {\"projection_commit\": " ++ jsonId k
+      ++ ", \"origin_commit\": " ++ jsonId (origin c) ++ "}"
+    thd3 (_,_,x) = x
+
+jsonBool :: Bool -> String
+jsonBool True = "true"
+jsonBool False = "false"
+
+jsonId :: CommitId -> String
+jsonId (ns,n) = "[" ++ jsonString ns ++ ", " ++ show n ++ "]"
+
+jsonString :: String -> String
+jsonString value = '"' : concatMap escapeJson value ++ "\""
+  where
+    escapeJson '"' = "\\\""
+    escapeJson '\\' = "\\\\"
+    escapeJson '\n' = "\\n"
+    escapeJson '\r' = "\\r"
+    escapeJson '\t' = "\\t"
+    escapeJson c = [c]

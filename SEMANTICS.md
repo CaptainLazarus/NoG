@@ -133,7 +133,8 @@ refinement obligations against the pure model.
 ## Separate Git export scope
 
 Separate Git export is a Phase 5 operation. Its anchor is the project selected
-by the invocation context, or an explicit project path. The default scope is
+by the invocation context (an explicit project selector remains a future CLI
+extension). The default scope is
 the anchor's direct child projects:
 
 ```text
@@ -160,7 +161,7 @@ Separate export must remain suitable for a later Git-to-NoG update path:
   never squashed or rebased during projection.
 - The manifest records project paths, parent relationships, selected branches,
   projection version, and source ref provenance.
-- A finite export scope that would omit a project or history fails rather than
-  producing a result that cannot later be reconciled.
+- A finite export scope intentionally omits deeper descendant projects, but it
+  never silently omits history belonging to a project that was selected.
 - A future import of a manifest-bearing export must recognize existing origins,
   avoid duplicating known commits, and report divergent edits explicitly.

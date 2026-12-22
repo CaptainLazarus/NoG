@@ -209,4 +209,7 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Separate Git exports, configurable policies and links remain future work.
+Separate Git exports are available with `nog export git DIR --separate`.
+Use `--depth N` (default `1`), `--root`, or `--all`; run the command from a
+project directory to make that project the export anchor. Reverse
+synchronization, configurable policies and links remain future work.

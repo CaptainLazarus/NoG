@@ -1,5 +1,6 @@
 module Git.Metadata
-  ( ModeTable, setGitMode, readModeTable, currentFileModes, logicalPath ) where
+  ( ModeTable, setGitMode, readModeTable, currentFileModes, currentFileModesFrom
+  , logicalPath ) where
 
 import Data.List (isPrefixOf)
 import Data.Maybe (listToMaybe)
@@ -34,6 +35,21 @@ currentFileModes dir r = fmap M.fromList $ mapM mode (M.keys (filesystem (workin
   where
     mode file = do
       st <- P.getSymbolicLinkStatus (dir </> file)
+      let execute = P.fileMode st `P.intersectFileModes` 0o111 /= 0
+      pure (file, if execute then "100755" else "100644")
+
+-- Read modes for a projected repository from the original workspace.  A
+-- separate export remounts a project at its repository root, so its working
+-- paths no longer line up lexically with the source workspace.
+currentFileModesFrom :: FilePath -> Repo -> Repo -> IO (M.Map FilePath String)
+currentFileModesFrom dir source projected = fmap M.fromList $ mapM mode (M.keys (filesystem (working projected)))
+  where
+    sourcePaths = projectPaths (working source)
+    mode file = do
+      let original = case logicalPath (working projected) file of
+            Just (p,local) -> M.findWithDefault "" p sourcePaths </> local
+            Nothing -> file
+      st <- P.getSymbolicLinkStatus (dir </> original)
       let execute = P.fileMode st `P.intersectFileModes` 0o111 /= 0
       pure (file, if execute then "100755" else "100644")
 

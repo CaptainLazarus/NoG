@@ -181,8 +181,11 @@ pins and configuration syntax remain open. No names are reserved today.
    histories meet at an integration commit. [Conversion publication](src/NoG/Workspace/Conversion.hs)
    syncs the verified staging tree and uses Linux no-replace rename. See
    [Git conversion](README.md#git-conversion-linux) for recovery and limits.
-6. **Phase 5 planned.** Offer separate Git repositories with projected histories
-   and optional links, configurable policies and optional logical organization.
+6. **Phase 5 implemented in the first export milestone.** `nog export git`
+   supports separate project repositories with projected histories, scoped by
+   invocation context using `--depth`, `--root`, and `--all`. Outputs mirror the
+   project tree and include a provenance manifest; reverse synchronization and
+   links remain future work.
 
 Separate export scope is defined by the semantic contract: `--depth N` defaults
 to direct children (`N = 1`), `--root` includes the anchor project, and `--all`

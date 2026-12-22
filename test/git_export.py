@@ -1,4 +1,5 @@
 """NoG-to-Git conversion scenarios."""
+import json
 from git_support import ENV, call, seed, seed_branches, snapshot
 
 
@@ -43,6 +44,33 @@ def run(base):
     assert call(combined / "A", "nog", "log").count("initial") == 2
     call(base, "nog", "export", "git", "combined", "--output", "mono")
     assert len(call(base / "mono", "git", "show", "-s", "--format=%P").split()) == 3
+
+    separate = base / "separate"
+    call(base, "nog", "export", "git", "combined", "--separate", "--output", "separate")
+    assert (separate / "A/.git").is_dir()
+    assert (separate / "lib/B/.git").is_dir()
+    assert not (separate / "A/child/.git").exists()
+    assert call(separate / "A", "git", "ls-tree", "-r", "--name-only", "main").splitlines() == ["run.sh", "test file"]
+    manifest = json.loads((separate / "nog-export.json").read_text())
+    assert manifest["format"] == "nog-separate-git-v1"
+    assert {entry["path"] for entry in manifest["projects"]} == {"A", "lib/B"}
+    assert all("origin_commit" in entry for entry in manifest["commits"])
+
+    anchored = base / "anchored"
+    call(combined / "A", "nog", "export", "git", "..", "--separate", "--all",
+         "--output", str(anchored))
+    assert (anchored / "child/.git").is_dir()
+    assert not (anchored / "A/.git").exists()
+    anchored_manifest = json.loads((anchored / "nog-export.json").read_text())
+    assert anchored_manifest["anchor_project"] != manifest["anchor_project"]
+    assert {entry["path"] for entry in anchored_manifest["projects"]} == {"child"}
+
+    rooted = base / "rooted"
+    call(combined / "A", "nog", "export", "git", "..", "--separate", "--root",
+         "--depth", "1", "--output", str(rooted))
+    assert (rooted / ".git").is_dir()
+    assert (rooted / "child/.git").is_dir()
+    assert call(rooted, "git", "ls-tree", "-r", "--name-only", "main").splitlines() == ["run.sh", "test file"]
 
     mixed = base / "mixed-group"
     seed(mixed / "root")
