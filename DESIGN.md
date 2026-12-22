@@ -1,5 +1,9 @@
 # NoG design decisions
 
+The semantic contract is recorded in [SEMANTICS.md](SEMANTICS.md). This design
+document records implementation choices and open product decisions; the
+contract records behavior that verification must preserve.
+
 This records the design agreed on 21–22 December 2026. “Planned” describes intended behavior. “Open” marks
 choices that still need a decision.
 

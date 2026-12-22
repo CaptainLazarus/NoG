@@ -125,6 +125,8 @@ Run `stack test` for the model, filesystem and recovery checks. Run
 `stack exec -- python3 test/cli.py` after building to exercise the executable
 in disposable workspaces. Run `stack exec -- python3 test/git_conversion.py`
 for Git round trips and source preservation checks.
+See the [semantic contract](SEMANTICS.md) for the invariants and operation
+laws those tests are intended to verify.
 Run `stack ghci nog:lib` from this directory, then enter the following in GHCi.
 
 ```haskell
