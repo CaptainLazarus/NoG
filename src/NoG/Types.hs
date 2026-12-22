@@ -3,6 +3,7 @@ module NoG.Types where
 
 import Control.Monad (unless)
 import Data.Binary (Binary(..), Get, Put)
+import qualified Data.ByteString as B
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import Data.Set (Set)
@@ -14,7 +15,8 @@ type ProjectId = String
 type Branch = String
 type CommitId = (String, Int)
 type Result = Either String
-type FileSystem = Map (ProjectId, FilePath) String
+type Content = B.ByteString
+type FileSystem = Map (ProjectId, FilePath) Content
 type ProjectTree = Map ProjectId Project
 type CommitGraph = Map CommitId Commit
 type MergeParents = Map CommitId (ProjectId, [CommitId])

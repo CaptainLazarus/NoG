@@ -18,10 +18,10 @@ subtree = PT.members . projects
 projectPaths :: Snapshot -> Map ProjectId FilePath
 projectPaths = PT.paths . projects
 
-localFiles :: Snapshot -> ProjectId -> Map FilePath String
+localFiles :: Snapshot -> ProjectId -> Map FilePath Content
 localFiles = FS.local . files
 
-filesystem :: Snapshot -> Map FilePath String
+filesystem :: Snapshot -> Map FilePath Content
 filesystem s = FS.materialize (projectPaths s) (files s)
 
 validate :: ProjectId -> Snapshot -> Result ()

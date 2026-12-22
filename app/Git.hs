@@ -139,7 +139,7 @@ refreshImported out r = do
       readOne (p,f) _ = do
         let target = out </> (paths M.! p) </> f
         exists <- doesFileExist target
-        if exists then Just . B.unpack <$> B.readFile target else pure Nothing
+        if exists then Just <$> B.readFile target else pure Nothing
   current <- M.mapMaybe id <$> M.traverseWithKey readOne (files snapshot)
   pure r { working = snapshot { files = current } }
 
@@ -222,7 +222,7 @@ exportGitWithModes src r modeSource finish = do
                 Just (p,f) -> M.findWithDefault (M.findWithDefault "100644" file currentModes) (fst k,snd k,p,f) modes
                 Nothing -> M.findWithDefault "100644" file currentModes
           send ("M " ++ mode ++ " inline \"" ++ concatMap escape file ++ "\"")
-          block (B.pack contents)
+          block contents
         send ""
       forM_ mixed $ \(name',frame) -> do
         let parentIds = unique (M.elems (tips frame))
@@ -244,7 +244,7 @@ exportGitWithModes src r modeSource finish = do
                   Nothing -> M.findWithDefault "100644" file currentModes
                 Nothing -> M.findWithDefault "100644" file currentModes
           send ("M " ++ mode ++ " inline \"" ++ concatMap escape file ++ "\"")
-          block (B.pack contents)
+          block contents
         send ""
       forM_ heads $ \headSpec@(name',_,_) -> do
         send ("reset refs/heads/" ++ name')
@@ -269,7 +269,7 @@ exportGitWithModes src r modeSource finish = do
     void (git out ["read-tree","--reset","-u","HEAD"])
     forM_ (M.toList (filesystem (working r))) $ \(path,bytes) -> do
       value <- B.readFile (out </> path)
-      unless (value == B.pack bytes) (fail ("Git checkout changed bytes at " ++ path))
+      unless (value == bytes) (fail ("Git checkout changed bytes at " ++ path))
     void (git out ["fsck","--full","--no-dangling"])
     writeFile (out </> ".git/nog-commits") (unlines (map show (M.toList hashes)))
   where

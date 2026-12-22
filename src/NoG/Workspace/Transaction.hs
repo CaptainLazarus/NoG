@@ -39,9 +39,9 @@ refresh dir r = do
       prior = projectPaths old
       sameTree = projects s == projects old
       unchanged (p,f) = M.lookup p paths == M.lookup p prior &&
-        (sameTree || either (const False) (const True) (editFile p f (Just "") r))
+        (sameTree || either (const False) (const True) (editFile p f (Just B.empty) r))
       tracked = M.keysSet (files s) <> S.filter unchanged (M.keysSet (files old))
-      readOne (p,f) _ = fmap B.unpack <$> readLocal dir (paths M.! p </> f)
+      readOne (p,f) _ = readLocal dir (paths M.! p </> f)
   mapM_ (walk dir False) paths
   contents <- M.traverseWithKey readOne (M.fromSet (const ()) tracked)
   let current = s { files = M.mapMaybe id contents }
@@ -123,7 +123,7 @@ data Plan = Plan [FilePath] [Change]
 
 changes :: Snapshot -> Snapshot -> Plan
 changes from to = Plan (M.elems (projectPaths to))
-  [ Change path (B.pack <$> before) (B.pack <$> after)
+  [ Change path before after
   | path <- S.toList (M.keysSet old <> M.keysSet new)
   , let before = M.lookup path old
         after = M.lookup path new

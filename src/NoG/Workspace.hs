@@ -43,12 +43,12 @@ trackFiles :: FilePath -> [(ProjectId, FilePath)] -> IO (Result Repo)
 trackFiles dir entries = withWorkspace dir $ \state r -> do
   let s = working r
       paths = projectPaths s
-      additions = M.fromList [(key,"") | key <- entries]
+      additions = M.fromList [(key, B.empty) | key <- entries]
       withFiles extra = r { working = s { files = M.union extra (files s) } }
       readEntry (p,f) _ = do
         let path = paths M.! p </> f
         value <- readLocal dir path >>= maybe (fail ("Missing " ++ path)) pure
-        pure (B.unpack value)
+        pure value
   -- Validate all names and owners before reading any user-supplied path.
   check (validateRepo (withFiles additions))
   updated <- withFiles <$> M.traverseWithKey readEntry additions

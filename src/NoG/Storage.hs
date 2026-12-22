@@ -7,6 +7,7 @@ import Data.Binary.Put (runPut)
 import NoG.Types (putV1, getV1)
 import qualified Data.ByteString.Lazy as L
 import qualified Data.ByteString.Lazy.Char8 as C
+import qualified Data.ByteString as B
 import NoG.CommitGraph (validateGraph, validateRefs)
 import NoG.Branch (validateSelections)
 import qualified Data.Map.Strict as M
@@ -40,7 +41,7 @@ validateRepo r = do
         let paths = map name (M.elems (projects s)) ++ map snd (M.keys (files s))
         check (all (not . reserved) paths)
               "Reserved metadata path"
-        check (all (all (<= '\255')) (files s)) "Disk content must be byte strings"
+        check (all (B.all (<= 255)) (M.elems (files s))) "Disk content must be byte strings"
       frame f = do
         snapshot (tree f)
         validateRefs nodes (tips f)

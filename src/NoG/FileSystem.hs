@@ -5,7 +5,7 @@ import Data.List (isPrefixOf, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import NoG.Path (validPath)
-import NoG.Types (FileSystem, ProjectId, Result, require)
+import NoG.Types (Content, FileSystem, ProjectId, Result, require)
 import System.FilePath ((</>), splitDirectories)
 
 -- A mount occupies the same namespace as a file in its owner.
@@ -17,10 +17,10 @@ validateFiles mounts contents = do
           "File or project path collision"
 
 -- Keys are sorted by owner first. Only visit the requested owner's range.
-local :: FileSystem -> ProjectId -> Map FilePath String
+local :: FileSystem -> ProjectId -> Map FilePath Content
 local contents p = M.mapKeysMonotonic snd
   (M.takeWhileAntitone ((== p) . fst) (M.dropWhileAntitone ((< p) . fst) contents))
 
-materialize :: Map ProjectId FilePath -> FileSystem -> Map FilePath String
+materialize :: Map ProjectId FilePath -> FileSystem -> Map FilePath Content
 materialize paths contents =
   M.fromList [(paths M.! p </> f,v) | ((p,f),v) <- M.toList contents]

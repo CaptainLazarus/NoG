@@ -59,7 +59,7 @@ localRefs dir = do
     [b,h] -> pure (b,h)
     _ -> fail "Invalid Git branch"
 
-type Edits = [(FilePath,Maybe String)]
+type Edits = [(FilePath,Maybe Content)]
 type IndexEntry = (String,String,FilePath)
 
 indexEntries :: B.ByteString -> IO [IndexEntry]
@@ -116,7 +116,7 @@ inspect dir = do
       Nothing -> pure Nothing
       Just (_,oid) -> Just <$> git dir ["cat-file","blob",oid]
     value <- workingBytes dir f
-    pure (if value == original then Nothing else Just (f, B.unpack <$> value))
+    pure (if value == original then Nothing else Just (f, value))
   extras <- git dir ["ls-files","--others","--exclude-standard","--directory","-z"]
   putStrLn (dir ++ "  [" ++ b ++ "]  " ++ count ++ " commits, branches " ++
     unwords (map fst heads) ++ (if staged then " (index differs from HEAD)" else "") ++
@@ -143,7 +143,7 @@ treeEntries dir h = do
   where
     fst3 (x,_,_) = x
 
-type BlobCache = IORef (M.Map String String)
+type BlobCache = IORef (M.Map String B.ByteString)
 
 showProgress :: String -> Int -> Int -> IO ()
 showProgress label done total = do
@@ -155,7 +155,7 @@ showProgress label done total = do
   hFlush stdout
   when (done >= total) (putStrLn "")
 
-catFileBatch :: FilePath -> [String] -> IO (M.Map String String)
+catFileBatch :: FilePath -> [String] -> IO (M.Map String B.ByteString)
 catFileBatch _ [] = pure M.empty
 catFileBatch dir oids = do
   cmd <- command dir ["cat-file","--batch"]
@@ -178,7 +178,7 @@ catFileBatch dir oids = do
               [returned,"blob",size] | returned == oid, Just n <- readMaybe size -> do
                 body <- B.hGet outputHandle n
                 _ <- B.hGet outputHandle 1
-                pure (oid,B.unpack body)
+                pure (oid,body)
               _ -> fail ("Invalid Git cat-file batch response for " ++ oid ++ ": " ++ show header)
     values <- concat <$> mapM readChunk (chunks 64 oids)
     hClose inputHandle
@@ -186,7 +186,7 @@ catFileBatch dir oids = do
     unless (code == ExitSuccess) (fail "Git cat-file batch failed")
     pure (M.fromList values)
 
-readTree :: BlobCache -> FilePath -> String -> IO (M.Map FilePath String, M.Map FilePath String)
+readTree :: BlobCache -> FilePath -> String -> IO (M.Map FilePath Content, M.Map FilePath String)
 readTree cache dir h = do
   entries <- treeEntries dir h
   cached <- readIORef cache

@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Main where
 
 import NoG
@@ -10,6 +11,7 @@ import NoG.Storage
 import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
 import qualified Data.Map.Strict as M
+import qualified Data.ByteString.Char8 as B
 import Data.Time (UTCTime)
 import Test.QuickCheck hiding (Result, label, collect)
 import System.Exit (exitFailure)
@@ -24,7 +26,7 @@ save :: ProjectId -> Repo -> Result Repo
 save p = commit p Inherited "Tester" now "change"
 
 put :: ProjectId -> String -> Repo -> Result Repo
-put p = editFile p "code" . Just
+put p value = editFile p "code" (Just (B.pack value))
 
 fixture :: Result Repo
 fixture = newRepo "local" "r" "Research"

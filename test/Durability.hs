@@ -1,4 +1,5 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Durability (checkDurability) where
 
 import Control.Exception (bracket)

@@ -1,5 +1,5 @@
 module NoG
-  ( ProjectId, Branch, CommitId, Result, Scope(..)
+  ( ProjectId, Branch, CommitId, Content, Result, Scope(..)
   , Project, parent, name, Snapshot, projects, files, Frame, tree, tips
   , Commit, origin, previous, changed, recorded, author, timestamp, message
   , Repo, root, workspace, serial, working, base, graph, mergeParents, branches, selections, detached

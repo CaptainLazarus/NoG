@@ -22,7 +22,7 @@ newRepo ns p label = do
 checked :: Repo -> Result Repo
 checked r = validate (root r) (working r) >> pure r
 
-editFile :: ProjectId -> FilePath -> Maybe String -> Repo -> Result Repo
+editFile :: ProjectId -> FilePath -> Maybe Content -> Repo -> Result Repo
 editFile p f value r = do
   require (M.member p (projects s) && validPath f) "Invalid file location"
   checked r { working = s { files = M.alter (const value) (p,f) (files s) } }

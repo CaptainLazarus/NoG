@@ -16,7 +16,7 @@ import NoG.Storage (validateRepo)
 import NoG.Types
 import System.FilePath (splitDirectories, joinPath)
 
-data Revision = Revision String [String] String UTCTime String (M.Map FilePath String) (M.Map FilePath String)
+data Revision = Revision String [String] String UTCTime String (M.Map FilePath Content) (M.Map FilePath String)
 data Source = Source ProjectId FilePath Branch [(Branch,String)] [Revision]
 
 parents :: Repo -> CommitId -> [CommitId]
