@@ -2,10 +2,11 @@ module Paths (absolute, discover, relative, owner, project, scan, fresh) where
 
 import Control.Monad (foldM, forM, when)
 import qualified Data.ByteString as B
-import Data.List (isPrefixOf, maximumBy, sort)
+import Data.List (inits, isPrefixOf, maximumBy, sort)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import NoG
+import Ignore (ignored, loadRules)
 import Numeric (showHex)
 import System.Directory
 import System.FilePath
@@ -62,13 +63,37 @@ project r path = case owner r path of
 -- Directory arguments recurse through ordinary directories only.
 scan :: FilePath -> FilePath -> IO [FilePath]
 scan dir rel = do
-  let full = dir </> rel
-  link <- pathIsSymbolicLink full
-  if link then pure [] else do
-    directory <- doesDirectoryExist full
-    if not directory then pure [rel] else do
-      nested <- or <$> mapM (doesPathExist . (full </>)) [".nog",".git"]
-      if nested && not (null rel) then pure [] else do
-        entries <- sort <$> listDirectory full
-        concat <$> forM entries (\item ->
-          if item `elem` [".nog",".git"] then pure [] else scan dir (rel </> item))
+  inherited <- ancestorRules rel
+  scanWith inherited rel
+  where
+    ancestorRules path = foldM add [] (map joinPath (init (inits (splitDirectories path))))
+      where
+        add rules rulePath = (rules ++) <$> loadRules (dir </> rulePath) rulePath
+
+    scanWith inherited path = do
+      let full = dir </> path
+      link <- pathIsSymbolicLink full
+      if link then pure [] else do
+        directory <- doesDirectoryExist full
+        if not directory then pure [path | not (ignored inherited path False)] else do
+          local <- loadRules full path
+          let rules = inherited ++ local
+          scanDirectory rules full path
+
+    scanDirectory rules full path = do
+      link <- pathIsSymbolicLink full
+      if link then pure [] else do
+        directory <- doesDirectoryExist full
+        if not directory then pure [path] else do
+          nested <- or <$> mapM (doesPathExist . (full </>)) [".nog",".git"]
+          if nested && not (null path) then pure [] else do
+            entries <- sort <$> listDirectory full
+            concat <$> forM entries (visit rules path full)
+
+    visit rules parentPath full item = do
+      let path = if null parentPath then item else parentPath </> item
+          entry = full </> item
+      if item `elem` [".nog", ".git"] then pure [] else do
+        directory <- doesDirectoryExist entry
+        if ignored rules path directory then pure []
+        else if directory then scanWith rules path else scanDirectory rules entry path

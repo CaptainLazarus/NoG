@@ -53,6 +53,13 @@ tracked files are included automatically when you commit their project.
 `nog add` summarizes newly tracked files and counts each path once. Use
 `nog add --quiet .` to suppress the summary or `nog add -- --quiet` to track
 a file named `--quiet`. Set `NOG_AUTHOR` to override the current OS username.
+NoG also honors `.gitignore` and `.nogignore` files while finding untracked
+files. Rules are applied from the workspace root down to each directory;
+`.nogignore` is read after `.gitignore` in the same directory, and the last
+matching rule wins. Common Git-style `*`, `?`, `**`, trailing-slash directory
+rules, and `!` negation are supported. Ignored untracked files stay out of
+`add` and `status`, while edits and deletions to files already tracked by NoG
+remain visible.
 
 `nog status` shows one line per project in the selected subtree. Each line
 counts only that project's own files. Use `nog status --details` to see paths.

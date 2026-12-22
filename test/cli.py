@@ -118,4 +118,26 @@ with TemporaryDirectory() as tmp:
     assert nog("status", "--porcelain", cwd=empty) == "?  tab\\tline\\nslash\\\\\n"
     (empty / "--quiet").touch()
     assert nog("add", "--", "--quiet", cwd=empty) == "Tracked 1 file across 1 project\n"
+
+    ignored = base / "Ignored"
+    nog("init", "Ignored", cwd=base)
+    (ignored / ".gitignore").write_text("git-only.tmp\n")
+    (ignored / ".nogignore").write_text("*.tmp\n!keep.tmp\nprivate/\n")
+    (ignored / "git-only.tmp").write_text("git")
+    (ignored / "other.tmp").write_text("tmp")
+    (ignored / "keep.tmp").write_text("keep")
+    (ignored / "private").mkdir()
+    (ignored / "private" / "secret").write_text("secret")
+    (ignored / "visible").write_text("visible")
+    ignored_status = nog("status", "--porcelain", cwd=ignored)
+    assert "git-only.tmp" not in ignored_status
+    assert "other.tmp" not in ignored_status
+    assert "private/secret" not in ignored_status
+    assert "keep.tmp" in ignored_status and "visible" in ignored_status
+    nog("add", "other.tmp", cwd=ignored, ok=False)
+    assert nog("add", ".", cwd=ignored) == "Tracked 4 files across 1 project\n"
+    nog("commit", "-m", "ignore rules", cwd=ignored)
+    assert "keep.tmp" not in nog("status", "--porcelain", cwd=ignored)
+    (ignored / "keep.tmp").write_text("changed")
+    assert "M  keep.tmp" in nog("status", "--porcelain", cwd=ignored)
     print("CLI lifecycle passed")

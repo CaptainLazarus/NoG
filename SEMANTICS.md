@@ -85,6 +85,14 @@ workspace identity. `detach` additionally records removal in the parent.
 conflicting identities and divergent heads, and records the mount as a normal
 structural change.
 
+Filesystem discovery applies `.gitignore` and `.nogignore` rules from the
+workspace root through the selected directory. Rules are evaluated in order;
+the later matching rule wins, with `.nogignore` after `.gitignore` at the same
+directory. Ignore rules affect only untracked discovery: an already-tracked
+file remains eligible for modification and deletion detection. The ignore
+implementation supports comments, `*`, `?`, `**`, directory-only trailing `/`,
+and `!` negation.
+
 ## Conversion laws
 
 Git conversion is an interchange operation, not a replacement for the NoG
