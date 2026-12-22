@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.0.21`.
+Current release: `0.1.1`.
 
 ## Try the CLI
 
@@ -135,8 +135,9 @@ shallow history, missing local HEAD, non-UTF-8 names or messages, and
 unsupported Git entries such as symlinks. Git submodules (`160000` gitlinks)
 are skipped during discovery and import; their separate repositories remain
 outside the NoG workspace. Files are read as raw bytes without running
-checkout filters. Blob reads use Git's batch API; conversion still stores
-complete NoG snapshots for each commit.
+checkout filters. Blob reads use Git's batch API. NoG state uses a shared
+content table, so a file's bytes are serialized once even when many historical
+snapshots refer to the same content.
 
 Import copies the current tracked files to the destination before loading
 history. You can edit ordinary files while history is being read; wait for

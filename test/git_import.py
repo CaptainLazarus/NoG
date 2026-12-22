@@ -24,7 +24,7 @@ def run(base):
     call(copy, "nog", "switch", "feature")
     assert not (copy / "main").exists()
     call(copy, "nog", "switch", "main")
-    assert (copy / ".nog/state").read_bytes().startswith(b"NoG-v2\n")
+    assert (copy / ".nog/state").read_bytes().startswith(b"NoG-v3\n")
 
     feedback = call(base, "nog", "import", "git", "Git", "--output", "feedback-copy")
     assert "Copied tracked files to" in feedback

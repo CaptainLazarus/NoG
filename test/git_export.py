@@ -88,7 +88,7 @@ def run(base):
     empty.mkdir()
     call(base, "nog", "export", "git", "copy", "--output", "existing", ok=False)
     assert not list(empty.iterdir())
-    assert (combined / ".nog/state").read_bytes().startswith(b"NoG-v1\n")
+    assert (combined / ".nog/state").read_bytes().startswith(b"NoG-v3\n")
 
     bad = base / "bad"
     call(base, "nog", "init", "bad")

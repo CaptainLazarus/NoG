@@ -1,10 +1,11 @@
+{-# LANGUAGE DeriveGeneric #-}
 module NoG.Storage (encodeRepo, decodeRepo, validateRepo) where
 
 import Control.Monad (unless, forM_)
-import Data.Binary (encode, get)
+import Data.Binary (Binary, get, put)
 import Data.Binary.Get (runGetOrFail)
 import Data.Binary.Put (runPut)
-import NoG.Types (putV1, getV1)
+import NoG.Types (getV1, ProjectTree, MergeParents, Snapshot(..), Frame(..), Commit(..), Repo(..))
 import qualified Data.ByteString.Lazy as L
 import qualified Data.ByteString.Lazy.Char8 as C
 import qualified Data.ByteString as B
@@ -14,23 +15,101 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import NoG
 import NoG.Path (reserved)
+import GHC.Generics (Generic)
+import Text.Read (readMaybe)
+import Data.Time (UTCTime)
 
-v1, v2 :: L.ByteString
+v1, v2, v3 :: L.ByteString
 v1 = C.pack "NoG-v1\n"
 v2 = C.pack "NoG-v2\n"
+v3 = C.pack "NoG-v3\n"
+
+-- The in-memory model stays content-addressable at the storage boundary. A
+-- snapshot records an integer into one repository-wide content table instead
+-- of serializing the same bytes once per historical snapshot.
+data StoredSnapshot = StoredSnapshot ProjectTree (M.Map (ProjectId,FilePath) Int)
+  deriving (Generic)
+data StoredFrame = StoredFrame StoredSnapshot (M.Map ProjectId CommitId)
+  deriving (Generic)
+data StoredCommit = StoredCommit CommitId (M.Map ProjectId CommitId) (S.Set ProjectId)
+  StoredFrame String String String
+  deriving (Generic)
+data StoredRepo = StoredRepo String String Int StoredSnapshot StoredFrame
+  (M.Map CommitId StoredCommit) (M.Map (ProjectId,Branch) StoredFrame)
+  (M.Map ProjectId Branch) Bool MergeParents (Maybe Int)
+  deriving (Generic)
+
+instance Binary StoredSnapshot
+instance Binary StoredFrame
+instance Binary StoredCommit
+instance Binary StoredRepo
+
+snapshots :: Repo -> [Snapshot]
+snapshots r = working r : tree (base r) :
+  [ tree (recorded c) | c <- M.elems (graph r) ] ++
+  [ tree f | f <- M.elems (branches r) ]
+
+storedSnapshot :: M.Map Content Int -> Snapshot -> StoredSnapshot
+storedSnapshot ids s = StoredSnapshot (projects s) (M.map (ids M.!) (files s))
+
+storedFrame :: M.Map Content Int -> Frame -> StoredFrame
+storedFrame ids f = StoredFrame (storedSnapshot ids (tree f)) (tips f)
+
+storedRepo :: Repo -> ([Content], StoredRepo)
+storedRepo r =
+  let contents = S.toList (S.fromList [ value | s <- snapshots r, value <- M.elems (files s) ])
+      ids = M.fromList (zip contents [0..])
+      frame = storedFrame ids
+      commit c = StoredCommit (origin c) (previous c) (changed c) (frame (recorded c))
+          (author c) (show (timestamp c)) (message c)
+      sr = StoredRepo (root r) (workspace r) (serial r)
+             (storedSnapshot ids (working r)) (frame (base r))
+             (M.map commit (graph r)) (M.map frame (branches r))
+             (selections r) (detached r) (mergeParents r) (updateSource r)
+  in (contents, sr)
+
+restoreSnapshot :: [Content] -> StoredSnapshot -> Result Snapshot
+restoreSnapshot contents (StoredSnapshot ps fs) = do
+  values <- M.traverseWithKey (\_ i -> maybe (Left "Invalid content reference") Right (atMay i contents)) fs
+  pure (Snapshot ps values)
+  where
+    atMay i xs | i < 0 = Nothing
+               | otherwise = case drop i xs of
+                   value:_ -> Just value
+                   [] -> Nothing
+
+restoreFrame :: [Content] -> StoredFrame -> Result Frame
+restoreFrame contents (StoredFrame s ts) = Frame <$> restoreSnapshot contents s <*> pure ts
+
+restoreRepo :: [Content] -> StoredRepo -> Result Repo
+restoreRepo contents (StoredRepo p ns n w b gs bs pins d merges source) = do
+  working' <- restoreSnapshot contents w
+  base' <- restoreFrame contents b
+  graph' <- M.traverseWithKey (\_ (StoredCommit o prev ids frame a t m) -> do
+              stamp <- maybe (Left "Invalid timestamp") Right (readMaybe t :: Maybe UTCTime)
+              recorded' <- restoreFrame contents frame
+              pure (Commit o prev ids recorded' a stamp m)) gs
+  branches' <- M.traverseWithKey (\_ frame -> restoreFrame contents frame) bs
+  pure (Repo p ns n working' base' graph' branches' pins d merges source)
 
 encodeRepo :: Repo -> L.ByteString
-encodeRepo r
-  | M.null (mergeParents r) = v1 <> runPut (putV1 r)
-  | otherwise = v2 <> encode r
+encodeRepo r =
+  let (contents, stored) = storedRepo r
+  in v3 <> runPut (put contents >> put stored)
 
 decodeRepo :: L.ByteString -> Result Repo
 decodeRepo bytes = do
   let (header,body) = L.splitAt (L.length v1) bytes
-  unless (header == v1 || header == v2) (Left "Unknown NoG storage format")
-  case runGetOrFail (if header == v1 then getV1 else get) body of
-    Right (rest,_,r) | L.null rest -> validateRepo r >> pure r
-    _ -> Left "Malformed or incomplete NoG state"
+  unless (header == v1 || header == v2 || header == v3) (Left "Unknown NoG storage format")
+  case if header == v3
+       then case runGetOrFail get body of
+              Right (rest,_,(contents,stored)) | L.null rest -> restoreRepo contents stored
+              _ -> Left "Malformed or incomplete NoG state"
+       else case runGetOrFail (if header == v1 then getV1 else get) body of
+              Right (rest,_,r) | L.null rest -> Right r
+              _ -> Left "Malformed or incomplete NoG state"
+    of Right r -> validateRepo r >> pure r
+       Left err -> Left err
 
 validateRepo :: Repo -> Result ()
 validateRepo r = do

@@ -160,25 +160,27 @@ pins and configuration syntax remain open. No names are reserved today.
    identities and time. GHCi, lifecycle examples and six QuickCheck properties
    exercise the model. Run `stack test` and follow the [demo](README.md#try-it).
 2. **Phase 2 complete for the filesystem milestone.** [Storage](src/NoG/Storage.hs)
-   encodes and validates NoG-v1 repositories. [Workspace](src/NoG/Workspace.hs)
+   encodes and validates NoG-v3 repositories. Historical file contents are
+   strict bytes and are serialized through one shared content table per state
+   file. [Workspace](src/NoG/Workspace.hs)
    persists operations and restores tracked files. The [disk tests](test/Workspace.hs)
    cover reopening, byte equality, project moves, scoped edits, historical tips,
    later history, collisions, lock contention, malformed state and recovery.
 3. **Phase 2.5 complete.** The three structures have separate implementations.
-   The public API and NoG-v1 encoding remain compatible. Branch selections
+   The public API and repository invariants remain compatible. Branch selections
    are checked when loading. Workspace callbacks must return a value derived
    from their refreshed input. A temporary marker detects an earlier repository
    returned wholesale, and is excluded from equality and storage.
-   The public model still uses string IDs, contents and errors. Disk operations
-   use byte strings. Changing the public types would require a migration.
+   The public model uses string IDs and errors plus strict byte-string file
+   contents. The v3 storage codec deduplicates content records before writing.
 4. **Phase 3 implemented.** The [CLI](app/Main.hs) discovers the workspace,
    maps paths to project IDs and invokes the tested operations. The CLI
    generates random IDs and uses UTC timestamps. See the [walkthrough](README.md#try-the-cli)
    and [executable test](test/cli.py).
 5. **Phase 4 implemented for supported Git worktrees.** [Git plumbing](app/Git.hs)
    reads local history and [the adapter](src/NoG/Git.hs) maps commits to
-   project-local histories. NoG-v2 adds a map of extra merge parents.
-   Repositories without these edges still use the NoG-v1 layout. Independent
+   project-local histories. NoG-v3 stores the extra merge-parent map together
+   with deduplicated file content. Independent
    histories meet at an integration commit. [Conversion publication](src/NoG/Workspace/Conversion.hs)
    syncs the verified staging tree and uses Linux no-replace rename. See
    [Git conversion](README.md#git-conversion-linux) for recovery and limits.
