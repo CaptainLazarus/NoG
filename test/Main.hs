@@ -1,5 +1,6 @@
 {-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE DeriveGeneric #-}
 module Main where
 
 import NoG
@@ -11,8 +12,15 @@ import NoG.Storage
 import Control.Monad (unless, forM_, foldM)
 import Data.Either (isLeft)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import qualified Data.ByteString.Char8 as B
+import qualified Data.ByteString.Lazy as L
 import Data.Time (UTCTime)
+import Data.Binary (Binary)
+import qualified Data.Binary as Binary
+import Data.Binary.Put (runPut)
+import qualified Data.ByteString.Lazy.Char8 as LC
+import GHC.Generics (Generic)
 import Test.QuickCheck hiding (Result, label, collect)
 import System.Exit (exitFailure)
 
@@ -35,6 +43,52 @@ fixture = newRepo "local" "r" "Research"
   >>= initProject "p" "b" "Benchmarks"
   >>= initProject "r" "c" "CubeSat"
   >>= put "a" "initial" >>= put "c" "initial" >>= save "r"
+
+type OldProjectTree = M.Map ProjectId Project
+type OldMergeParents = M.Map CommitId (ProjectId,[CommitId])
+
+data OldSnapshot = OldSnapshot OldProjectTree (M.Map (ProjectId,FilePath) String)
+  deriving (Generic)
+data OldFrame = OldFrame OldSnapshot (M.Map ProjectId CommitId)
+  deriving (Generic)
+data OldCommit = OldCommit CommitId (M.Map ProjectId CommitId) (S.Set ProjectId)
+  OldFrame String String String
+  deriving (Generic)
+data OldRepo = OldRepo String String Int OldSnapshot OldFrame
+  (M.Map CommitId OldCommit) (M.Map (ProjectId,Branch) OldFrame)
+  (M.Map ProjectId Branch) Bool OldMergeParents (Maybe Int)
+  deriving (Generic)
+
+instance Binary OldSnapshot
+instance Binary OldFrame
+instance Binary OldCommit
+instance Binary OldRepo
+
+oldContent :: Content -> String
+oldContent = map (toEnum . fromEnum) . B.unpack
+
+oldSnapshot :: Snapshot -> OldSnapshot
+oldSnapshot s = OldSnapshot (projects s) (M.map oldContent (files s))
+
+oldFrame :: Frame -> OldFrame
+oldFrame f = OldFrame (oldSnapshot (tree f)) (tips f)
+
+oldCommit :: Commit -> OldCommit
+oldCommit c = OldCommit (origin c) (previous c) (changed c) (oldFrame (recorded c))
+  (author c) (show (timestamp c)) (message c)
+
+oldRepo :: Repo -> OldRepo
+oldRepo r = OldRepo (root r) (workspace r) (serial r) (oldSnapshot (working r))
+  (oldFrame (base r)) (M.map oldCommit (graph r)) (M.map oldFrame (branches r))
+  (selections r) (detached r) (mergeParents r) Nothing
+
+oldState :: String -> Repo -> L.ByteString
+oldState header r = LC.pack header <> runPut (let
+  OldRepo p ns n w b g bs pins detachedFlag merges _ = oldRepo r
+  in do
+    Binary.put (p, ns, n, w, b)
+    Binary.put (g, bs, pins, detachedFlag)
+    if header == "NoG-v2\n" then Binary.put merges else pure ())
 
 checkModel :: Result ()
 checkModel = do
@@ -94,6 +148,8 @@ checkModel = do
   updated <- put "a" "remote" child >>= save "a"
   joined <- attach "r" updated "Tester" now parentRepo
   check "binary round trip" (decodeRepo (encodeRepo joined) == Right joined)
+  check "legacy v1 migration" (decodeRepo (oldState "NoG-v1\n" joined) == Right joined)
+  check "legacy v2 migration" (decodeRepo (oldState "NoG-v2\n" joined) == Right joined)
   check "attach" (M.lookup "PwCC/Parser/code" (filesystem (working joined)) == Just "remote")
   check "origins" (history "a" joined == Right [("local",1),("local",2),("remote",3)])
   check "reattach inherits" (active joined "p" == "main" && M.notMember "p" (selections joined))
