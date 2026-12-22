@@ -1,13 +1,20 @@
+{-# LANGUAGE DeriveGeneric #-}
 module NoG.Workspace.FileIO
-  ( status, regular, directory, walk, readLocal, syncTracked, syncDirectories ) where
+  ( FileFingerprint, status, regular, directory, walk, readLocal
+  , fileFingerprint, readManifest, writeManifest, syncTracked, syncDirectories ) where
 
 import Control.Monad (forM_, when, unless)
+import Data.Binary (Binary, get, put)
+import Data.Binary.Get (runGetOrFail)
+import Data.Binary.Put (runPut)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Lazy as L
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import GHC.Generics (Generic)
 import NoG (Snapshot, filesystem, projectPaths)
 import NoG.Workspace.Durability
-import System.Directory (createDirectory)
+import System.Directory (createDirectory, doesFileExist)
 import System.FilePath
 import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Posix.Files
@@ -15,6 +22,37 @@ import System.Posix.Files
 status :: FilePath -> IO (Maybe FileStatus)
 status path = catchIOError (Just <$> getSymbolicLinkStatus path) $ \e ->
   if isDoesNotExistError e then pure Nothing else ioError e
+
+-- The manifest is deliberately only a cache. A missing or malformed manifest
+-- falls back to the safe full read on the next refresh.
+data FileFingerprint = FileFingerprint Integer Integer Integer Integer Integer
+  deriving (Eq, Show, Generic)
+
+instance Binary FileFingerprint
+
+fileFingerprint :: FilePath -> FilePath -> IO (Maybe FileFingerprint)
+fileFingerprint dir path = do
+  entry <- status (dir </> path)
+  pure $ case entry of
+    Just st | isRegularFile st && linkCount st == 1 ->
+      Just (FileFingerprint (fromIntegral (deviceID st))
+             (fromIntegral (fileID st))
+             (fromIntegral (fileSize st))
+             (round (modificationTimeHiRes st * 1000000000))
+             (round (statusChangeTimeHiRes st * 1000000000)))
+    _ -> Nothing
+
+readManifest :: FilePath -> IO (M.Map FilePath (FileFingerprint, B.ByteString))
+readManifest path = do
+  exists <- doesFileExist path
+  if not exists then pure M.empty else do
+    bytes <- B.readFile path
+    pure $ case runGetOrFail get (L.fromStrict bytes) of
+      Right (rest,_,value) | L.null rest -> value
+      _ -> M.empty
+
+writeManifest :: FilePath -> M.Map FilePath (FileFingerprint, B.ByteString) -> IO ()
+writeManifest path value = atomicWrite path (runPut (put value))
 
 directory :: FilePath -> IO Bool
 directory path = do

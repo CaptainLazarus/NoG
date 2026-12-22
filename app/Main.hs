@@ -126,7 +126,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.1"
+dispatch ["--version"] = putStrLn "nog 0.1.2"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export"] =
@@ -179,7 +179,14 @@ workspaceCommand :: Maybe FilePath -> [String] -> IO ()
 workspaceCommand target args = do
   cwd <- getCurrentDirectory
   dir <- discover cwd >>= maybe (problem "No workspace here. Run nog init first.") pure
-  r <- openWorkspace dir >>= run
+  let statusCommand = case args of
+        ["status"] -> True
+        ["status", "--details"] -> True
+        ["status", "-d"] -> True
+        ["status", "--porcelain"] -> True
+        ["status", "-P"] -> True
+        _ -> False
+  r <- (if statusCommand then inspectWorkspaceCached dir else openWorkspace dir) >>= run
   p <- case target of
     Nothing -> fst . owner r <$> relative dir cwd
     Just path -> relative dir path >>= project r
