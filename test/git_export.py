@@ -97,3 +97,12 @@ def run(base):
     call(base, "nog", "export", "git", "bad", "--output", "broken", ok=False)
     assert not (base / "broken").exists()
     assert not list(base.glob(".nog-convert-*"))
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as tmp:
+        run(Path(tmp))
+    print("Git export suite passed")

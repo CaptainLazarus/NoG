@@ -112,3 +112,12 @@ def run(base):
     assert (base / "large-history-copy/.nog/state").stat().st_size < 140 * 1024 * 1024
 
     return src, copy
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as tmp:
+        run(Path(tmp))
+    print("Git import suite passed")
