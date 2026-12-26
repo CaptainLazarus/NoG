@@ -34,6 +34,7 @@ done
 
 mapfile -t result < <(complete_for nog export git . '')
 contains --separate "${result[@]}"
+contains --with-recovery "${result[@]}"
 contains -s "${result[@]}"
 contains --depth "${result[@]}"
 contains -D "${result[@]}"

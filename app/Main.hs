@@ -28,7 +28,8 @@ usage = unlines
   , "  nog import git DIR [-r] (-n | -o NEW_DIR)"
   , "  nog export git DIR (-n | -o NEW_DIR)"
   , "    add -s [-D N | -a] [-R] for one Git repo per project (supports -p PATH)"
-  , "  nog sync git EXPORT --base WORKSPACE (-n | -o NEW_DIR)"
+  , "    add --with-recovery to a complete separate export for standalone recovery"
+  , "  nog sync git EXPORT [--base WORKSPACE] (-n | -o NEW_DIR)"
   , "  nog init [DIR]               Create a workspace or nested project"
   , "  nog add [-q | --quiet] PATH... Track files or directories recursively"
   , "  nog status                   Summarize each project (-d/--details or -P/--porcelain)"
@@ -60,9 +61,10 @@ commandUsage command = case command of
   "import" -> importHelp
   "export" -> exportHelp
   "sync" -> unlines
-    [ "Usage: nog sync git EXPORT --base WORKSPACE (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
+    [ "Usage: nog sync git EXPORT [--base WORKSPACE] (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
     , "Bring changes from a separate Git export into a fresh NoG workspace."
     , "  --base WORKSPACE  clean, selected source workspace or previous sync result"
+    , "Omit --base to restore a verified --with-recovery archive before syncing."
     , "  -n, --dry-run     check histories and pending edits without writing files"
     , "  -o, --output DIR  verify and publish a new copy, leaving both inputs intact"
     , "Divergent branches stop sync. Resolve them in Git before retrying."
@@ -115,6 +117,8 @@ exportHelp = unlines
   , "  -D, --depth N     include N project levels below the anchor (default 1)"
   , "  -a, --all         with --separate, include all descendants"
   , "  -R, --root        with --separate, include the anchor project itself"
+  , "  --with-recovery   archive full NoG history and Git conversion metadata"
+  , "                    requires the workspace root and all projects (-s -R -a)"
   , "  -n, --dry-run     validate without creating output"
   , "  -o, --output DIR  publish into a fresh destination directory"
   , "The anchor defaults to the current project, or the root outside DIR."
@@ -139,7 +143,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.2.0"
+dispatch ["--version"] = putStrLn "nog 0.2.1"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export","sync"] =

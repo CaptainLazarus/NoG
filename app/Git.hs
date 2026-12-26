@@ -9,6 +9,7 @@ import Data.Time (getCurrentTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import NoG hiding (name)
 import NoG.Git
+import NoG.Recovery (requireComplete)
 import NoG.Workspace (atomicWrite, inspectWorkspace, publishCopy)
 import NoG.Storage (encodeRepo)
 import Paths (absolute, fresh, owner, project, relative)
@@ -18,7 +19,8 @@ import System.FilePath
 import System.IO
 import System.Process
 import Text.Read (readMaybe)
-import Git.Manifest (writeManifest)
+import Git.Manifest (buildManifest, writeManifest)
+import Git.Recovery (conversionFiles, addRecovery)
 import Git.Metadata
 import Git.Process (command, git, decode, encode, line)
 import Git.Read (findRepos, localRefs, discoverGit, trackedPaths, treeEntries, readTree, readSource)
@@ -26,39 +28,47 @@ import Timing (timed)
 
 data Conversion = Import | Export (Maybe FilePath) deriving Eq
 
+data Options = Options
+  { dryRun :: Bool, recursive :: Bool, output :: Maybe FilePath
+  , separate :: Bool, depth :: Maybe Int, includeRoot :: Bool, includeAll :: Bool
+  , withRecovery :: Bool }
+
+parseOptions :: Conversion -> [String] -> IO Options
+parseOptions conversion = parse (Options False False Nothing False Nothing False False False)
+  where
+    exporting = conversion /= Import
+    parse opts [] = do
+      case conversion of
+        Export (Just _) | not (separate opts) -> fail "-p requires --separate for Git export"
+        _ -> pure ()
+      unless (separate opts) $ do
+        when (withRecovery opts) (fail "--with-recovery requires --separate --root")
+        when (includeAll opts) (fail "--all requires --separate")
+        when (includeRoot opts) (fail "--root requires --separate")
+        when (depth opts /= Nothing) (fail "--depth requires --separate")
+      when (not (dryRun opts) && output opts == Nothing) (fail "Specify --output NEW_DIRECTORY or --dry-run")
+      pure opts
+    parse opts (arg:value:xs)
+      | arg `elem` ["--output","-o"], output opts == Nothing = parse opts { output = Just value } xs
+      | exporting, arg `elem` ["--depth","-D"], depth opts == Nothing =
+          case readMaybe value of
+            Just d | d >= 0 -> parse opts { depth = Just d } xs
+            _ -> fail "--depth requires a non-negative integer"
+    parse opts (arg:xs)
+      | arg `elem` ["--dry-run","-n"], not (dryRun opts) = parse opts { dryRun = True } xs
+      | not exporting, arg `elem` ["--recursive","-r"], not (recursive opts) = parse opts { recursive = True } xs
+      | exporting, arg `elem` ["--separate","-s"], not (separate opts) = parse opts { separate = True } xs
+      | exporting, arg `elem` ["--root","-R"], not (includeRoot opts) = parse opts { includeRoot = True } xs
+      | exporting, arg `elem` ["--all","-a"], not (includeAll opts) = parse opts { includeAll = True } xs
+      | exporting, arg == "--with-recovery", not (withRecovery opts) = parse opts { withRecovery = True } xs
+      | otherwise = fail "Expected --dry-run or --output NEW_DIRECTORY"
+
 convert :: Conversion -> FilePath -> [String] -> IO ()
 convert conversion path args = do
   src <- absolute path
-  let importing = conversion == Import
-      parse dry recursive output separate depth includeRoot includeAll [] =
-        pure (dry,recursive,output,separate,depth,includeRoot,includeAll)
-      parse False rec out sep dep root' all' (arg:xs)
-        | arg `elem` ["--dry-run", "-n"] = parse True rec out sep dep root' all' xs
-      parse dry False out sep dep root' all' (arg:xs)
-        | importing && arg `elem` ["--recursive", "-r"] = parse dry True out sep dep root' all' xs
-      parse dry rec Nothing sep dep root' all' (arg:out:xs)
-        | arg `elem` ["--output", "-o"] = parse dry rec (Just out) sep dep root' all' xs
-      parse dry rec out False dep root' all' (arg:xs)
-        | not importing && arg `elem` ["--separate", "-s"] = parse dry rec out True dep root' all' xs
-      parse dry rec out sep Nothing root' all' (arg:n:xs)
-        | not importing && arg `elem` ["--depth", "-D"] =
-        case readMaybe n of
-          Just d | d >= 0 -> parse dry rec out sep (Just d) root' all' xs
-          _ -> fail "--depth requires a non-negative integer"
-      parse dry rec out sep dep False all' (arg:xs)
-        | not importing && arg `elem` ["--root", "-R"] = parse dry rec out sep dep True all' xs
-      parse dry rec out sep dep root' False (arg:xs)
-        | not importing && arg `elem` ["--all", "-a"] = parse dry rec out sep dep root' True xs
-      parse _ _ _ _ _ _ _ _ = fail "Expected --dry-run or --output NEW_DIRECTORY"
-  (dry,recursive,output,separate,depth,includeRoot,includeAll) <- parse False False Nothing False Nothing False False args
-  case conversion of
-    Export (Just _) | not separate -> fail "-p requires --separate for Git export"
-    _ -> pure ()
-  when (includeAll && not separate) (fail "--all requires --separate")
-  when (includeRoot && not separate) (fail "--root requires --separate")
-  when (depth /= Nothing && not separate) (fail "--depth requires --separate")
-  when (not dry && output == Nothing) (fail "Specify --output NEW_DIRECTORY or --dry-run")
-  dest <- mapM absolute output
+  opts <- parseOptions conversion args
+  let dry = dryRun opts
+  dest <- mapM absolute (output opts)
   forM_ dest $ \out -> do
     exists <- doesPathExist out
     when (exists || not (isAbsolute (makeRelative src out)) ||
@@ -71,7 +81,7 @@ convert conversion path args = do
         _ -> putStrLn "Dry run complete. No files written."
   case conversion of
     Import -> do
-      dirs <- timed "discover" (findRepos recursive src)
+      dirs <- timed "discover" (findRepos (recursive opts) src)
       when (null dirs) (fail "No Git repositories found. Try --recursive on a parent directory.")
       out <- case dest of
         Just path' | not dry -> do
@@ -102,12 +112,12 @@ convert conversion path args = do
         putStrLn ("Created " ++ out)
     Export selector -> do
       r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
-      if separate
+      if separate opts
         then do
           anchor <- case selector of
             Just target -> relative src target >>= project r
             Nothing -> anchorProject src r <$> getCurrentDirectory
-          exportSeparate src r anchor (fromMaybe 1 depth) includeRoot includeAll finish
+          exportSeparate src r anchor opts finish
         else do
           modes <- readExportModes src r
           timed "export Git repository" (exportGit modes r finish)
@@ -277,15 +287,20 @@ exportGit modes r finish = do
 
 -- Export each selected project as its own Git repository. The projections
 -- retain NoG project IDs and origin IDs; only the Git object IDs are new.
-exportSeparate :: FilePath -> Repo -> ProjectId -> Int -> Bool -> Bool
+exportSeparate :: FilePath -> Repo -> ProjectId -> Options
                -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportSeparate src source anchor depth includeRoot includeAll finish = do
+exportSeparate src source anchor opts finish = do
   unless (working source == tree (base source) && not (detached source))
     (fail "Select a branch and commit pending changes before export")
-  let limit = if includeAll then Nothing else Just depth
-  (selected,omitted) <- either fail pure (separateScope anchor limit includeRoot source)
+  let levels = fromMaybe 1 (depth opts)
+      limit = if includeAll opts then Nothing else Just levels
+  (selected,omitted) <- either fail pure (separateScope anchor limit (includeRoot opts) source)
+  archiveFiles <- if withRecovery opts then do
+    either fail pure (requireComplete source anchor (map fst selected))
+    Just <$> conversionFiles src
+    else pure Nothing
   unless (null omitted) $ do
-    putStrLn ("Omitted descendants beyond depth " ++ show depth ++ " (use --all to include them):")
+    putStrLn ("Omitted descendants beyond depth " ++ show levels ++ " (use --all to include them):")
     mapM_ (putStrLn . ("  " ++)) omitted
   modes <- readExportModes src source
   projections <- forM selected $ \(p,mount) -> do
@@ -293,17 +308,21 @@ exportSeparate src source anchor depth includeRoot includeAll finish = do
     projected <- either fail pure (extractProject ns p source)
     pure (p,mount,projected)
   putStrLn ("Exporting " ++ show (length projections) ++ " separate Git repositories from " ++ anchor)
+  when (withRecovery opts) (putStrLn "Including full NoG history and Git conversion metadata for recovery.")
   finish $ \out -> do
-    unless includeRoot (createDirectory out)
+    unless (includeRoot opts) (createDirectory out)
     forM_ projections $ \(_,mount,projected) -> do
       let target = out </> mount
       unless (null mount) (createDirectoryIfMissing True (takeDirectory target))
       timed ("export Git project " ++ root projected) (exportGit modes projected (\write -> write target))
     -- Keep the generated manifest out of an ordinary git add at the root.
-    when includeRoot $ do
+    when (includeRoot opts) $ do
       createDirectoryIfMissing True (out </> ".git/info")
       appendFile (out </> ".git/info/exclude") ("/" ++ manifestPath ++ "\n")
-    writeManifest out source anchor depth includeRoot includeAll projections
+    manifest <- buildManifest out source anchor levels (includeRoot opts) (includeAll opts) projections
+    case archiveFiles of
+      Nothing -> writeManifest out manifest
+      Just paths -> addRecovery out source modes paths manifest >>= writeManifest out
 
 anchorProject :: FilePath -> Repo -> FilePath -> ProjectId
 anchorProject src r current =

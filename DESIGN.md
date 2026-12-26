@@ -201,6 +201,10 @@ pins and configuration syntax remain open. No names are reserved today.
    reads Git worktrees, preserves conversion metadata and verifies a private
    copy before publication. [NoG.GitSync](src/NoG/GitSync.hs) reconciles the
    project histories and branch frames in the model.
+9. **Phase 6.1 implemented in 0.2.1.** [NoG.Recovery](src/NoG/Recovery.hs)
+   encodes and validates a versioned archive for complete workspace exports.
+   [Git.Recovery](app/Git/Recovery.hs) loads either the archive or an explicit
+   workspace. Both supply the same inputs for reconciliation and publication.
 
 The original commit ID remains the origin across projections of a shared
 NoG change. For new Git revisions, the origin combines the stable project
@@ -210,6 +214,15 @@ writer IDs in `.nog/git/sync-writers` so the original export remains usable.
 New project revisions record the base's surrounding files. Only that
 project's Git parents supply its ancestry. No synthetic sync commit is
 needed, including for a no-op sync.
+
+The opt-in archive lives in the root Git metadata directory to keep it out
+of the worktree and ordinary Git commits. It stores the NoG-v3 state,
+current file modes, conversion metadata and a copy of the projection manifest
+before its recovery descriptor is added. Keeping the original frames retains
+historical membership even when a project has been detached. The descriptor
+records a Git blob ID calculated without writing to the Git object database.
+It detects accidental corruption. Anyone who can replace both the archive
+and the manifest can also replace the checksum.
 
 Phase 4 conversion now preserves executable modes, includes staged and
 unstaged working-tree edits, exports mixed project tips through synthetic

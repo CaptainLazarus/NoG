@@ -191,7 +191,7 @@ even when Git hashes differ.
 
 ## Reverse Git synchronization
 
-`nog sync git EXPORT --base WORKSPACE` requires a clean, selected base and
+`nog sync git EXPORT [--base WORKSPACE]` requires a clean, selected base and
 v2 provenance from that workspace or a predecessor in its sync history.
 Validate the selected paths and parent relationships against the base before
 reading the corresponding repositories. Reject missing, ambiguous or
@@ -216,6 +216,27 @@ inconsistent mappings. A legacy export requires a new separate export.
    Dry runs write nothing. Publication requires a fresh destination outside
    both inputs and a verified copy of the repository state, files and modes.
    Both inputs remain unchanged on success and failure.
+
+## Standalone recovery
+
+`--with-recovery` requires a separate export anchored at the workspace root.
+The selected set must include every current project, including the root.
+An ordinary export has no recovery descriptor or archive.
+
+The v1 archive at `.git/nog-recovery` contains the complete saved repository,
+current executable modes, flat conversion metadata and the original v2
+projection manifest. Decoding must reproduce all historical frames, tips,
+branch selections, merge parents and identities. Export checks the decoded
+archive against its input before publication.
+
+Without an explicit base, sync must verify the descriptor, archive checksum,
+state encoding, mode coverage, metadata paths, manifest agreement and complete
+project scope before reconciling Git changes. Reject absent, unsupported,
+truncated, mismatched or unsafe archives without publishing a destination.
+An explicit base bypasses the archive. Both modes follow the same sync laws,
+including read-only dry runs and a fresh writer identity for the result.
+
+## Submodule boundary
 
 Git submodules are a deliberate discovery boundary. A `160000` gitlink and its
 checked-out repository are skipped rather than flattened into ordinary files;

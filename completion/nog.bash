@@ -82,7 +82,7 @@ _nog_complete() {
             elif (( COMP_CWORD == command_index + 2 )); then
                 _nog_complete_dirs "$cur"
             else
-                _nog_complete_words "$cur" '--separate -s --depth -D --all -a --root -R --dry-run -n --output -o'
+                _nog_complete_words "$cur" '--separate -s --depth -D --all -a --root -R --with-recovery --dry-run -n --output -o'
             fi
             ;;
         init|extract|detach|attach|move)

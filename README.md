@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.2.0`.
+Current release: `0.2.1`.
 
 ## Try the CLI
 
@@ -198,15 +198,15 @@ nog -p Research/Parser export git Research -s -R -D 0 -o Parser-Git
 The top-level `nog-export.json` records project IDs, paths, branch selections,
 pins, Git hashes, commit origins and parent mappings. Export fails before
 writing if a selected project or tracked file would occupy that path or
-need it as a directory. Files named
-`nog-export.json` inside child repositories are safe.
+need it as a directory. Files named `nog-export.json` inside child
+repositories are safe.
 
 ### Bring Git changes back into NoG
 
-Start with a separate export made by NoG 0.2.0 or newer. Keep the original
-NoG workspace, the export manifest and each repository's `.git/nog-commits`
-file. Older exports lack the required mappings. Make a new export and
-transfer any independent work into it before syncing.
+Start with a separate export made by NoG 0.2.0 or newer. Keep the export
+manifest and each repository's `.git/nog-commits` file. By default you also
+need the original NoG workspace. Older exports lack the required mappings.
+Make a new export and transfer any independent work into it before syncing.
 
 ```bash
 nog export git Research -s -R -a -o Research-Git
@@ -239,6 +239,32 @@ from earlier workspaces.
   content, sync stops. Git commits retain their merge parents and executable
   modes. Ordinary NoG status tracks bytes and project structure, so commit
   mode-only changes in Git before syncing.
+
+### Recover without the original workspace
+
+For a portable copy, include the recovery archive when exporting. This
+requires a separate export from the workspace root that includes the root
+and every descendant. A finite depth works if it reaches every project.
+
+```bash
+nog export git Research -s -R -a --with-recovery -o Research-Backup
+nog sync git Research-Backup --dry-run
+nog sync git Research-Backup -o Research-Restored
+```
+
+Keep the entire export directory, including hidden `.git` directories.
+An ordinary Git clone or push omits the recovery archive and NoG mappings.
+The root repository's `.git/nog-recovery` contains the complete NoG state at
+export time and conversion metadata. **It can include deleted files,
+previously detached projects, source paths and original Git bundles.**
+Recovery is opt-in because this adds size and can expose historical data.
+Untracked workspace files are excluded.
+
+Without `--base`, sync verifies the archive and manifest, restores the saved
+state in memory and then applies subsequent Git commits and pending edits.
+The result has a fresh writer identity. Pass a clean previous result with
+`--base` to retain later NoG work on the next sync. An explicit base takes
+precedence over the archive.
 
 ## Library and tests
 
@@ -308,6 +334,7 @@ stack exec -- python3 -B test/git_conversion.py
 stack exec -- python3 -B test/git_export.py
 stack exec -- python3 -B test/git_import.py
 stack exec -- python3 -B test/git_sync.py
+stack exec -- python3 -B test/git_recovery.py
 bash test/completion.bash
 git diff --check
 ```
@@ -354,5 +381,4 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Standalone recovery, configurable branch policies and links remain
-future work.
+Configurable branch policies and links remain future work.

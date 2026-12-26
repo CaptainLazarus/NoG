@@ -1,8 +1,9 @@
 module Git.Metadata
-  ( ExportModes(..), setGitMode, fileMode, readExportModes, frameModes ) where
+  ( ExportModes(..), parseModeTable, setGitMode, fileMode, readExportModes, frameModes ) where
 
 import qualified Data.Map.Strict as M
 import NoG
+import NoG.Recovery (Permissions)
 import qualified System.Posix.Files as P
 import System.FilePath
 import System.IO.Error (catchIOError, isDoesNotExistError)
@@ -18,18 +19,20 @@ type ModeTable = M.Map (String,Int,ProjectId,FilePath) String
 
 readModeTable :: FilePath -> IO ModeTable
 readModeTable dir = catchIOError (do
-  rows <- lines <$> readFile (dir </> ".nog/git/modes")
-  pairs <- mapM parse rows
-  pure (M.fromList pairs)) $ \e ->
+  contents <- readFile (dir </> ".nog/git/modes")
+  parseModeTable contents) $ \e ->
   if isDoesNotExistError e then pure M.empty else ioError e
+
+parseModeTable :: String -> IO ModeTable
+parseModeTable contents = M.fromList <$> mapM parse (lines contents)
   where
     parse row = case readMaybe row of
-      Just (ns,n,p,f,mode) -> pure ((ns,n,p,f),mode)
-      Nothing -> fail "Invalid Git mode metadata"
+      Just (ns,n,p,f,mode) | mode `elem` ["100644","100755"] -> pure ((ns,n,p,f),mode)
+      _ -> fail "Invalid Git mode metadata"
 
 -- Keep current permissions keyed by project-local path. A projection can
 -- remount the project at the root and renumber every commit.
-data ExportModes = ExportModes ModeTable (M.Map (ProjectId,FilePath) String)
+data ExportModes = ExportModes ModeTable Permissions
 
 readExportModes :: FilePath -> Repo -> IO ExportModes
 readExportModes dir source = do

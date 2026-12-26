@@ -1,6 +1,6 @@
 {-# LANGUAGE DeriveGeneric #-}
 module Git.Manifest
-  ( Manifest(..), Projection(..), Mapping(..), writeManifest, readManifest
+  ( Manifest(..), Projection(..), Mapping(..), RecoveryInfo(..), buildManifest, writeManifest, readManifest
   , checkManifest, readMappings ) where
 
 import Control.Monad (forM, forM_, unless)
@@ -24,7 +24,10 @@ import Text.Read (readMaybe)
 data Manifest = Manifest
   { mFormat :: String, mWorkspaceId :: String, mRootProject :: ProjectId
   , mAnchorProject :: ProjectId, mDepth :: Int, mIncludeRoot :: Bool, mIncludeAll :: Bool
-  , mProjects :: [Projection], mCommits :: [Mapping] } deriving (Generic,Eq)
+  , mProjects :: [Projection], mCommits :: [Mapping], mRecovery :: Maybe RecoveryInfo } deriving (Generic,Eq)
+
+data RecoveryInfo = RecoveryInfo
+  { rFormat :: String, rPath :: FilePath, rGitBlob :: String } deriving (Generic,Eq)
 
 data Projection = Projection
   { pId :: ProjectId, pPath :: FilePath, pParentId :: Maybe ProjectId
@@ -40,7 +43,10 @@ data Mapping = Mapping
 options :: A.Options
 options = A.defaultOptions { A.fieldLabelModifier = A.camelTo2 '_' . drop 1 }
 
-instance A.ToJSON Manifest where toJSON = A.genericToJSON options
+instance A.ToJSON RecoveryInfo where toJSON = A.genericToJSON options
+instance A.FromJSON RecoveryInfo where parseJSON = A.genericParseJSON options
+instance A.ToJSON Manifest where
+  toJSON = A.genericToJSON (options { A.omitNothingFields = True })
 instance A.FromJSON Manifest where parseJSON = A.genericParseJSON options
 instance A.ToJSON Projection where toJSON = A.genericToJSON options
 instance A.FromJSON Projection where parseJSON = A.genericParseJSON options
@@ -61,9 +67,9 @@ readMappings dir = do
   unless (M.size result == length pairs) (fail "Duplicate projection commit")
   pure result
 
-writeManifest :: FilePath -> Repo -> ProjectId -> Int -> Bool -> Bool
-              -> [(ProjectId,FilePath,Repo)] -> IO ()
-writeManifest out source anchor depth includeRoot includeAll entries = do
+buildManifest :: FilePath -> Repo -> ProjectId -> Int -> Bool -> Bool
+              -> [(ProjectId,FilePath,Repo)] -> IO Manifest
+buildManifest out source anchor depth includeRoot includeAll entries = do
   let original = M.fromList [((p,origin c),k) | (k,c) <- M.toList (graph source), p <- S.toList (changed c)]
   rows <- forM entries $ \(p,path,r) -> do
     hashes <- readMappings (out </> path)
@@ -76,8 +82,11 @@ writeManifest out source anchor depth includeRoot includeAll entries = do
         row k c = Mapping p k (origin c) (sourceId k) (hashes M.! k) (parents r k)
                     (map (hashes M.!) (parents r k))
     pure (projection,M.elems (M.mapWithKey row (graph r)))
-  let manifest = Manifest format (workspace source) (root source) anchor depth includeRoot includeAll
-                   (map fst rows) (concatMap snd rows)
+  pure (Manifest format (workspace source) (root source) anchor depth includeRoot includeAll
+          (map fst rows) (concatMap snd rows) Nothing)
+
+writeManifest :: FilePath -> Manifest -> IO ()
+writeManifest out manifest = do
   L.writeFile (out </> manifestPath) (A.encode manifest)
   saved <- readManifest out
   unless (saved == manifest) (fail "Export manifest verification failed")

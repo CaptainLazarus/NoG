@@ -8,44 +8,36 @@ import Git.Manifest
 import Git.Metadata
 import Git.Process (git, line)
 import Git.Read (localRefs, readSource, trackedPaths)
+import Git.Recovery
 import NoG
 import NoG.Git (Source(..), Revision(..), manifestPath)
 import NoG.GitSync
+import NoG.Recovery (Permissions)
 import NoG.Storage (encodeRepo)
 import NoG.Workspace (inspectWorkspace, publishCopy)
 import Paths (absolute, fresh)
 import System.Directory hiding (Permissions)
 import System.FilePath
-import qualified System.Posix.Files as P
 
 sync :: FilePath -> [String] -> IO ()
 sync path args = do
   let parse Nothing out dry ("--base":dir:xs) = parse (Just dir) out dry xs
       parse src Nothing dry (flag:dir:xs) | flag `elem` ["-o","--output"] = parse src (Just dir) dry xs
       parse src out False (flag:xs) | flag `elem` ["-n","--dry-run"] = parse src out True xs
-      parse (Just src) out dry [] | dry || out /= Nothing = pure (src,out,dry)
-      parse _ _ _ _ = fail "Usage: nog sync git EXPORT --base WORKSPACE (-n | -o NEW_DIR)"
+      parse src out dry [] | dry || out /= Nothing = pure (src,out,dry)
+      parse _ _ _ _ = fail "Usage: nog sync git EXPORT [--base WORKSPACE] (-n | -o NEW_DIR)"
   (basePath,output,dry) <- parse Nothing Nothing False args
   src <- absolute path
-  dir <- absolute basePath
+  dir <- mapM absolute basePath
   dest <- mapM absolute output
   forM_ dest $ \out -> do
     exists <- doesPathExist out
     parentExists <- doesDirectoryExist (takeDirectory out)
     when (exists || not parentExists || any (`elem` [".git",".nog"]) (splitDirectories out)
-          || any (not . isAbsolute . (`makeRelative` out)) [src,dir])
+          || any (not . isAbsolute . (`makeRelative` out)) (src : maybe [] pure dir))
       (fail "Choose a fresh destination outside both inputs with an existing parent")
-  r <- inspectWorkspace dir >>= either fail pure
-  unless (working r == tree (base r) && not (detached r))
-    (fail "Select a branch and commit pending changes in the NoG base before sync")
   manifest <- readManifest src
-  meta <- absolute (dir </> ".nog/git")
-  metadata <- doesDirectoryExist meta >>= \exists -> if exists then listDirectory meta else pure []
-  forM_ metadata $ \file -> do
-    st <- P.getSymbolicLinkStatus (meta </> file)
-    unless (P.isRegularFile st) (fail ("Unsupported conversion metadata: " ++ file))
-  writers <- if writerFile `elem` metadata then lines <$> readFile (meta </> writerFile) else pure []
-  either fail pure (checkManifest r writers manifest)
+  source@(SyncBase r modes _ _) <- loadBase dir src manifest
   let groups = M.fromListWith (++) [(cProjectId c,[c]) | c <- mCommits manifest]
   inputs <- forM (mProjects manifest) $ \entry -> do
     let p = pId entry
@@ -54,10 +46,22 @@ sync path args = do
   ns <- fresh
   let updates = map fst inputs
   (result,index) <- either fail pure (syncGit ns updates r)
-  ExportModes old current <- readExportModes dir r
+  resolved <- either fail pure (syncModes result index modes inputs)
+  putStrLn ("Syncing " ++ show (length updates) ++ " projects, " ++ show (serial result) ++
+            " new commits, " ++ show (sum [length edits | Update _ _ edits <- updates]) ++ " pending edits")
+  case dest of
+    Just out | not dry -> do
+      publishCopy out (publishSync source result resolved)
+      putStrLn ("Created " ++ out)
+    _ -> putStrLn "Dry run complete. No files written."
+
+-- Resolve per-revision mode history separately from the working files.
+syncModes :: Repo -> M.Map (ProjectId,String) CommitId -> ExportModes
+          -> [(Update,Permissions)] -> Result ExportModes
+syncModes result index (ExportModes old current) inputs = do
   let imported = M.fromList
         [ ((writer,n,p,file),mode)
-        | Update (Source p _ _ _ revisions) _ _ <- updates
+        | Update (Source p _ _ _ revisions) _ _ <- map fst inputs
         , Revision h _ _ _ _ _ fileModes <- revisions
         , let (writer,n) = origin (graph result M.! (index M.! (p,h)))
         , (file,mode) <- M.toList fileModes ]
@@ -69,29 +73,22 @@ sync path args = do
         | (Update (Source p _ b refs _) _ _,checkedOut) <- inputs, Just h <- [lookup b refs] ]
       permissions = M.union incoming current
   unless (M.null (M.filter not (M.intersectionWith (==) imported old)))
-    (fail "Conflicting executable mode for known Git origin")
-  putStrLn ("Syncing " ++ show (length updates) ++ " projects, " ++ show (serial result) ++
-            " new commits, " ++ show (sum [length edits | Update _ _ edits <- updates]) ++ " pending edits")
-  case dest of
-    Just out | not dry -> do
-      publishCopy out $ \stage -> do
-        writeCopy stage result permissions
-        let target = stage </> ".nog/git"
-        createDirectory target
-        forM_ metadata $ \file -> unless (file `elem` ["modes",writerFile])
-          (copyFile (meta </> file) (target </> file))
-        writeFile (target </> writerFile) (unlines (workspace r : writers))
-        writeFile (target </> "modes") (unlines [show (w,n,p,f,v) | ((w,n,p,f),v) <- M.toList modes])
-        verify <- inspectWorkspace stage >>= either fail pure
-        ExportModes saved actual <- readExportModes stage verify
-        unless (verify == result && saved == modes &&
-                all (\(key,v) -> M.findWithDefault "100644" key permissions == v) (M.toList actual))
-          (fail "Synchronized workspace verification failed")
-      putStrLn ("Created " ++ out)
-    _ -> putStrLn "Dry run complete. No files written."
-  where writerFile = "sync-writers"
+    (Left "Conflicting executable mode for known Git origin")
+  pure (ExportModes modes permissions)
 
-type Permissions = M.Map (ProjectId,FilePath) String
+publishSync :: SyncBase -> Repo -> ExportModes -> FilePath -> IO ()
+publishSync (SyncBase r _ writers copyMetadata) result (ExportModes modes permissions) stage = do
+  writeCopy stage result permissions
+  let target = stage </> ".nog/git"
+  createDirectory target
+  copyMetadata target
+  writeFile (target </> writerFile) (unlines (workspace r : writers))
+  writeFile (target </> "modes") (unlines [show (w,n,p,f,v) | ((w,n,p,f),v) <- M.toList modes])
+  verify <- inspectWorkspace stage >>= either fail pure
+  ExportModes saved actual <- readExportModes stage verify
+  unless (verify == result && saved == modes &&
+          all (\(key,v) -> M.findWithDefault "100644" key permissions == v) (M.toList actual))
+    (fail "Synchronized workspace verification failed")
 
 readUpdate :: FilePath -> Projection -> [Mapping] -> IO (Update,Permissions)
 readUpdate dir entry rows = do
