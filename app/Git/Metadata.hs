@@ -1,9 +1,6 @@
 module Git.Metadata
-  ( ModeTable, setGitMode, readModeTable, currentFileModes, currentFileModesFrom
-  , logicalPath ) where
+  ( ExportModes, setGitMode, readExportModes, frameModes ) where
 
-import Data.List (isPrefixOf)
-import Data.Maybe (listToMaybe)
 import qualified Data.Map.Strict as M
 import NoG
 import qualified System.Posix.Files as P
@@ -30,35 +27,30 @@ readModeTable dir = catchIOError (do
       Just (ns,n,p,f,mode) -> pure ((ns,n,p,f),mode)
       Nothing -> fail "Invalid Git mode metadata"
 
-currentFileModes :: FilePath -> Repo -> IO (M.Map FilePath String)
-currentFileModes dir r = fmap M.fromList $ mapM mode (M.keys (filesystem (working r)))
-  where
-    mode file = do
-      st <- P.getSymbolicLinkStatus (dir </> file)
-      let execute = P.fileMode st `P.intersectFileModes` 0o111 /= 0
-      pure (file, if execute then "100755" else "100644")
+-- Keep current permissions keyed by project-local path. A projection can
+-- remount the project at the root and renumber every commit.
+data ExportModes = ExportModes ModeTable (M.Map (ProjectId,FilePath) String)
 
--- Read modes for a projected repository from the original workspace.  A
--- separate export remounts a project at its repository root, so its working
--- paths no longer line up lexically with the source workspace.
-currentFileModesFrom :: FilePath -> Repo -> Repo -> IO (M.Map FilePath String)
-currentFileModesFrom dir source projected = fmap M.fromList $ mapM mode (M.keys (filesystem (working projected)))
-  where
-    sourcePaths = projectPaths (working source)
-    mode file = do
-      let original = case logicalPath (working projected) file of
-            Just (p,local) -> M.findWithDefault "" p sourcePaths </> local
-            Nothing -> file
-      st <- P.getSymbolicLinkStatus (dir </> original)
-      let execute = P.fileMode st `P.intersectFileModes` 0o111 /= 0
-      pure (file, if execute then "100755" else "100644")
+readExportModes :: FilePath -> Repo -> IO ExportModes
+readExportModes dir source = do
+  historyModes <- readModeTable dir
+  let snapshot = working source
+      paths = projectPaths snapshot
+      current (p,file) _ = do
+        st <- P.getSymbolicLinkStatus (dir </> (paths M.! p) </> file)
+        pure (if P.fileMode st `P.intersectFileModes` 0o111 /= 0 then "100755" else "100644")
+  ExportModes historyModes <$> M.traverseWithKey current (files snapshot)
 
-logicalPath :: Snapshot -> FilePath -> Maybe (ProjectId,FilePath)
-logicalPath snap file = listToMaybe
-  [ (p,makeRelative mount file)
-  | (p,mount) <- M.toList (projectPaths snap)
-  , let rel = makeRelative mount file
-  , not (isAbsolute rel)
-  , rel /= ".."
-  , not (".." `isPrefixOf` rel)
-  ]
+-- Each project in a mixed frame has its own tip. The origin of that tip
+-- uses the IDs recorded by import, even in a separate Git repository.
+frameModes :: ExportModes -> Repo -> Frame -> M.Map FilePath String
+frameModes (ExportModes historical current) r frame =
+  M.fromList [(paths M.! p </> file, mode p file) | (p,file) <- M.keys (files snapshot)]
+  where
+    snapshot = tree frame
+    paths = projectPaths snapshot
+    origins = M.map (origin . (graph r M.!)) (tips frame)
+    mode p file = case M.lookup p origins of
+      Just (ns,n) -> M.findWithDefault fallback (ns,n,p,file) historical
+      Nothing -> fallback
+      where fallback = M.findWithDefault "100644" (p,file) current

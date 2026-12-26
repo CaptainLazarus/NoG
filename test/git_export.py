@@ -3,6 +3,37 @@ import json
 from git_support import ENV, call, seed, seed_branches, snapshot
 
 
+def check_modes_and_cache(base):
+    project = base / "modes/tools"
+    seed(project)
+    call(project, "git", "branch", "executable")
+    (project / "run.sh").chmod(0o644)
+    call(project, "git", "commit", "-am", "disable execution")
+    call(project, "git", "rm", "run.sh")
+    call(project, "git", "commit", "-m", "remove script")
+    call(base, "nog", "import", "git", "modes", "-r", "-o", "mode-copy")
+    source = base / "mode-copy"
+    cache = source / ".nog/manifest"
+    assert not cache.exists()
+    original = snapshot(source)
+    for args in [("-n",), ("-s", "-n"), ("-s", "-o", "projected")]:
+        call(base, "nog", "export", "git", "mode-copy", *args)
+        assert snapshot(source) == original
+    projected = base / "projected/tools"
+    for ref in ["main", "executable"]:
+        log = ("git", "log", "--format=%T", ref)
+        assert call(projected, *log) == call(project, *log)
+
+    cache.write_bytes(b"stale cache")
+    original = snapshot(source)
+    call(base, "nog", "export", "git", "mode-copy", "-o", "mode-mono")
+    assert snapshot(source) == original
+    (source / "tools/test file").write_text("dirty")
+    dirty = snapshot(source)
+    call(base, "nog", "export", "git", "mode-copy", "-s", "-n", ok=False)
+    assert snapshot(source) == dirty
+
+
 def run(base):
     src = base / "Git"
     seed_branches(src)
@@ -97,6 +128,7 @@ def run(base):
     call(base, "nog", "export", "git", "bad", "--output", "broken", ok=False)
     assert not (base / "broken").exists()
     assert not list(base.glob(".nog-convert-*"))
+    check_modes_and_cache(base)
 
 
 if __name__ == "__main__":

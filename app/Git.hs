@@ -98,7 +98,9 @@ convert importing path args = do
     r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
     if separate
       then exportSeparate src r (fromMaybe 1 depth) includeRoot includeAll finish
-      else exportGit src r finish
+      else do
+        modes <- readExportModes src r
+        timed "export Git repository" (exportGit modes r finish)
 
 importCopy :: Repo -> [(FilePath,Source)] -> FilePath -> IO ()
 importCopy r inputs out = do
@@ -161,17 +163,8 @@ prepareImportCopy src dirs out = do
         permissions <- getPermissions source
         setPermissions target permissions
 
-exportGit :: FilePath -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGit src r finish = timed "export Git repository" (exportGitWithModes src r r finish)
-
--- Export a project projection while resolving executable bits against the
--- original mounted workspace paths.
-exportGitProjection :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGitProjection src source projected finish =
-  timed ("export Git project " ++ root projected) (exportGitWithModes src projected source finish)
-
-exportGitWithModes :: FilePath -> Repo -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportGitWithModes src r modeSource finish = do
+exportGit :: ExportModes -> Repo -> ((FilePath -> IO ()) -> IO ()) -> IO ()
+exportGit modes r finish = do
   unless (working r == tree (base r) && not (detached r))
     (fail "Select a branch and commit pending changes before export")
   let b = active r (root r)
@@ -193,10 +186,6 @@ exportGitWithModes src r modeSource finish = do
       headMark (name,_,[]) = mixedMark name
       headFrame (_,_, k:_) = recorded (graph r M.! k)
       headFrame (_,f,[]) = f
-  modes <- readModeTable src
-  currentModes <- if modeSource == r
-                    then currentFileModes src r
-                    else currentFileModesFrom src modeSource r
   putStrLn ("Exporting " ++ show (length order + length mixed) ++ " commits and root branches " ++ unwords (map (\(name,_,_) -> name) heads))
   finish $ \out -> do
     createDirectory out
@@ -206,6 +195,13 @@ exportGitWithModes src r modeSource finish = do
       h <- maybe (fail "Missing Git input pipe") pure input
       let send = B.hPutStrLn h . encode
           block bytes = send ("data " ++ show (B.length bytes)) >> B.hPutStrLn h bytes
+          sendTree frame = do
+            send "deleteall"
+            let permissions = frameModes modes r frame
+            forM_ (M.toList (filesystem (tree frame))) $ \(file,contents) -> do
+              send ("M " ++ permissions M.! file ++ " inline \"" ++ concatMap escape file ++ "\"")
+              block contents
+            send ""
       forM_ order $ \k -> do
         let c = graph r M.! k
             who = author c
@@ -216,14 +212,7 @@ exportGitWithModes src r modeSource finish = do
         send ("committer " ++ identity ++ " " ++ show (floor (utcTimeToPOSIXSeconds (timestamp c)) :: Integer) ++ " +0000")
         block (encode (message c))
         forM_ (zip ("from ":repeat "merge ") (parents r k)) $ \(prefix,parentId) -> send (prefix ++ mark parentId)
-        send "deleteall"
-        forM_ (M.toList (filesystem (tree (recorded c)))) $ \(file,contents) -> do
-          let mode = case logicalPath (tree (recorded c)) file of
-                Just (p,f) -> M.findWithDefault (M.findWithDefault "100644" file currentModes) (fst k,snd k,p,f) modes
-                Nothing -> M.findWithDefault "100644" file currentModes
-          send ("M " ++ mode ++ " inline \"" ++ concatMap escape file ++ "\"")
-          block contents
-        send ""
+        sendTree (recorded c)
       forM_ mixed $ \(name',frame) -> do
         let parentIds = unique (M.elems (tips frame))
             parentHashes = map mark parentIds
@@ -236,16 +225,7 @@ exportGitWithModes src r modeSource finish = do
           (first:rest) -> do
             send ("from " ++ first)
             forM_ rest (send . ("merge " ++))
-        send "deleteall"
-        forM_ (M.toList (filesystem (tree frame))) $ \(file,contents) -> do
-          let mode = case logicalPath (tree frame) file of
-                Just (p,f) -> case M.lookup p (tips frame) of
-                  Just parentId -> M.findWithDefault (M.findWithDefault "100644" file currentModes) (fst parentId,snd parentId,p,f) modes
-                  Nothing -> M.findWithDefault "100644" file currentModes
-                Nothing -> M.findWithDefault "100644" file currentModes
-          send ("M " ++ mode ++ " inline \"" ++ concatMap escape file ++ "\"")
-          block contents
-        send ""
+        sendTree frame
       forM_ heads $ \headSpec@(name',_,_) -> do
         send ("reset refs/heads/" ++ name')
         send ("from " ++ headMark headSpec)
@@ -256,16 +236,19 @@ exportGitWithModes src r modeSource finish = do
       unless (code == ExitSuccess) (fail "Git import stream rejected")
     hashes <- M.fromList <$> mapM (\k -> (,) k <$> line out ["rev-parse",ref k]) order
     cache <- newIORef M.empty
+    let verifyTree oid frame = do
+          (paths,permissions) <- readTree cache out oid
+          unless (paths == filesystem (tree frame) && permissions == frameModes modes r frame)
+            (fail ("Export tree verification failed for " ++ oid))
     forM_ order $ \k -> do
       let oid = hashes M.! k
-      (paths,_) <- readTree cache out oid
+      verifyTree oid (recorded (graph r M.! k))
       ps <- words <$> line out ["show","-s","--format=%P",oid]
-      unless (paths == filesystem (tree (recorded (graph r M.! k))) && ps == map (hashes M.!) (parents r k))
+      unless (ps == map (hashes M.!) (parents r k))
         (fail ("Export verification failed for " ++ show k))
     forM_ heads $ \headSpec@(name,_,_) -> do
       oid <- line out ["rev-parse","refs/heads/" ++ name]
-      (paths,_) <- readTree cache out oid
-      unless (paths == filesystem (tree (headFrame headSpec))) (fail ("Branch export verification failed for " ++ name))
+      verifyTree oid (headFrame headSpec)
     void (git out ["read-tree","--reset","-u","HEAD"])
     forM_ (M.toList (filesystem (working r))) $ \(path,bytes) -> do
       value <- B.readFile (out </> path)
@@ -295,6 +278,7 @@ exportSeparate src source depth includeRoot includeAll finish = do
       selected = [p | (p,n) <- M.toList distances
                     , (p == anchor && includeRoot) || (p /= anchor && (includeAll || n <= depth))]
   when (null selected) (fail "No projects selected for separate export")
+  modes <- readExportModes src source
   projections <- forM selected $ \p -> do
     ns <- fresh
     projected <- either fail pure (extractProject ns p source)
@@ -310,7 +294,7 @@ exportSeparate src source depth includeRoot includeAll finish = do
     forM_ (filter (null . snd3) projections ++ filter (not . null . snd3) projections) $ \(_,relativeMount,projected) -> do
       let target = if null relativeMount then out else out </> relativeMount
       unless (null relativeMount) (createDirectoryIfMissing True (takeDirectory target))
-      exportGitProjection src source projected (\write -> write target)
+      timed ("export Git project " ++ root projected) (exportGit modes projected (\write -> write target))
     writeFile (out </> "nog-export.json") (manifest source anchor depth includeRoot includeAll projections)
   where
     snd3 (_,x,_) = x

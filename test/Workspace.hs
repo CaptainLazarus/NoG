@@ -49,7 +49,15 @@ checkWorkspace now = do
     void (run (trackFile dir "b" "code"))
     initial <- update (save "r")
     reopen >>= assert "initial reopen" . (== initial)
+    removeFile (path ".nog/manifest")
+    run (inspectWorkspace dir) >>= assert "inspection changed state" . (== initial)
+    doesPathExist (path ".nog/manifest") >>= assert "inspection created cache" . not
+    void (run (inspectWorkspaceStatus dir))
+    cache <- B.readFile (path ".nog/manifest")
     write "lib/A/code" edited
+    inspected <- run (inspectWorkspace dir)
+    assert "inspection missed edit" (M.lookup "lib/A/code" (filesystem (working inspected)) == Just edited)
+    expect ".nog/manifest" cache
     write "B/code" edited
     reject "stale snapshot overwrote edits" (updateWorkspace dir (const (Right initial)))
     expect "lib/A/code" edited

@@ -116,11 +116,15 @@ Export must:
 - require a clean, selected NoG root branch;
 - preserve committed bytes, parent relationships, authors, times, messages, and
   executable modes where Git can represent them;
-- verify every emitted tree and parent list before publication;
+- resolve imported executable modes by the origin of each project's frame tip,
+  project ID and local path, including after projection renumbers commits;
+- verify every emitted tree (bytes and modes) and parent list before publication;
 - preserve the NoG-to-Git ID map in `.git/nog-commits`;
 - use synthetic integration commits when a Git branch must represent mixed
   project tips;
-- never overwrite an existing destination or alter the NoG source.
+- never overwrite an existing destination or alter the NoG source. Inspection
+  for export, including dry runs and failures, reads tracked files directly
+  and neither reads nor updates the status cache.
 
 Git IDs are allowed to change because the conversion includes NoG metadata and
 may create integration commits. Exact Git object identity is not a contract.

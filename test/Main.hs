@@ -144,6 +144,11 @@ checkModel = do
   projected <- extractProject "project" "p" both
   check "project projection excludes descendants" (M.keys (projects (working projected)) == ["p"] &&
     M.null (files (working projected)))
+  parser <- extractProject "parser" "a" both
+  parserHistory <- history "a" parser
+  check "projected tips preserve source mode lookup keys"
+    (map (origin . (graph parser M.!)) parserHistory == [("local",1),("local",2)] &&
+     all (\k -> M.lookup "a" (tips (recorded (graph parser M.! k))) == Just k) parserHistory)
   check "privacy" (all (M.notMember "c" . projects . tree . recorded) (graph child))
   updated <- put "a" "remote" child >>= save "a"
   joined <- attach "r" updated "Tester" now parentRepo

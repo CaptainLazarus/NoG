@@ -29,16 +29,12 @@ load path = do
   unless exists (fail ("Missing " ++ path))
   B.readFile path >>= check . decodeRepo . L.fromStrict
 
+data CachePolicy = BypassCache | RebuildCache | UseCache deriving Eq
+
 -- Include missing tracked files from the base so recreating a deleted sibling
 -- after a scoped commit is visible on the next open.
-refresh :: FilePath -> Repo -> IO Repo
-refresh dir r = fst <$> refreshObserved False dir r
-
-refreshStatus :: FilePath -> Repo -> IO (Repo, S.Set (ProjectId,FilePath))
-refreshStatus = refreshObserved True
-
-refreshObserved :: Bool -> FilePath -> Repo -> IO (Repo, S.Set (ProjectId,FilePath))
-refreshObserved useCache dir r = do
+refreshObserved :: CachePolicy -> FilePath -> Repo -> IO (Repo, S.Set (ProjectId,FilePath))
+refreshObserved policy dir r = do
   let s = working r
       paths = projectPaths s
       old = tree (base r)
@@ -48,14 +44,14 @@ refreshObserved useCache dir r = do
         (sameTree || either (const False) (const True) (editFile p f (Just B.empty) r))
       tracked = M.keysSet (files s) <> S.filter unchanged (M.keysSet (files old))
   let manifestPath = dir </> ".nog" </> "manifest"
-  existingManifest <- readManifest manifestPath
-  let cached = case (useCache, existingManifest) of
-        (True, Just (Manifest serial' entries)) | serial' == serial r -> entries
+  existingManifest <- if policy == BypassCache then pure Nothing else readManifest manifestPath
+  let cached = case (policy, existingManifest) of
+        (UseCache, Just (Manifest serial' entries)) | serial' == serial r -> entries
         _ -> M.empty
   mapM_ (walk dir False) paths
   let readOne (p,f) _ = do
         let path = paths M.! p </> f
-        fingerprint <- fileFingerprint dir path
+        fingerprint <- if policy == BypassCache then pure Nothing else fileFingerprint dir path
         let key = (p,f)
             stateValue = M.lookup key (files s)
         case M.lookup path cached of
@@ -79,27 +75,24 @@ refreshObserved useCache dir r = do
         | ((p,f),(_,fingerprint,_,digest)) <- M.toList contents ]
       manifest = Manifest (serial r) entries
   check (validate (root r) current)
-  when (Just manifest /= existingManifest) (writeManifest manifestPath manifest)
+  when (policy /= BypassCache && Just manifest /= existingManifest) (writeManifest manifestPath manifest)
   pure (r { working = current }, dirty)
 
--- Conversion must never acquire a write lock or recover the source.
+-- Conversion must never acquire a write lock, recover the source or touch its cache.
 inspectWorkspace :: FilePath -> IO (Result Repo)
-inspectWorkspace dir = result $ do
-  let meta = dir </> ".nog"
-  exists <- directory meta
-  unless exists (fail "No NoG workspace")
-  pending <- regular (meta </> "pending")
-  when pending (fail "Open the source workspace to finish recovery before export")
-  load (meta </> "state") >>= refresh dir
+inspectWorkspace dir = result (fst <$> inspect BypassCache dir)
 
 inspectWorkspaceStatus :: FilePath -> IO (Result (Repo, S.Set (ProjectId,FilePath)))
-inspectWorkspaceStatus dir = result $ do
+inspectWorkspaceStatus dir = result (inspect UseCache dir)
+
+inspect :: CachePolicy -> FilePath -> IO (Repo, S.Set (ProjectId,FilePath))
+inspect policy dir = do
   let meta = dir </> ".nog"
   exists <- directory meta
   unless exists (fail "No NoG workspace")
   pending <- regular (meta </> "pending")
   when pending (fail "Open the source workspace to finish recovery before export")
-  load (meta </> "state") >>= refreshStatus dir
+  load (meta </> "state") >>= refreshObserved policy dir
 
 withWorkspace :: FilePath -> (FilePath -> Repo -> IO Repo) -> IO (Result Repo)
 withWorkspace dir action = result $ do
@@ -119,7 +112,8 @@ withWorkspace dir action = result $ do
     r <- load state
     interrupted <- regular pending
     when interrupted (rollback dir pending r)
-    refresh dir r >>= action state
+    (current,_) <- refreshObserved RebuildCache dir r
+    action state current
 
 compatible :: Repo -> Repo -> IO ()
 compatible r next =

@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.3`.
+Current release: `0.1.4`.
 
 ## Try the CLI
 
@@ -154,10 +154,15 @@ a matching `.source` file with the source path and refs, and a shared
 `git clone /path/to/PROJECT.bundle fresh-directory`. Bundles omit unstaged
 edits, remote-only refs, stashes, hooks and local configuration.
 
-Export takes a clean NoG root on a branch and builds one Git repository.
+Export requires a clean NoG root on a branch. Both export and dry runs read
+tracked files directly and leave the source's status cache untouched.
+By default, export builds one Git repository.
 Root branches use matching commits where possible and synthetic integration
 commits for mixed project tips. Other commits remain addressable through
-`refs/nog/commits/`. The export verifies snapshots and parent lists, runs
+`refs/nog/commits/`. Combined and separate exports preserve executable modes
+recorded at Git import, even for files since deleted. Where no import record
+exists, export uses the current file's executable bit or defaults to a regular
+non-executable file if it is absent. Export verifies bytes, modes and parent lists, runs
 Git's integrity check and records the ID mapping in `.git/nog-commits`.
 Git IDs can change. Git does not encode NoG's
 project boundaries, empty mounts or branch pins, and original Git tags
