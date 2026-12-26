@@ -6,6 +6,7 @@ module Main where
 import NoG
 import NoG.Git (separateScope, Source(..), Revision(..))
 import NoG.GitSync (Update(..), syncGit, projectParents)
+import NoG.Recovery (Archive(..), encodeArchive, decodeArchive, requireComplete)
 import Workspace (checkWorkspace)
 #ifdef TEST_FSYNC
 import Durability (checkDurability)
@@ -144,6 +145,7 @@ checkModel = do
   roundTrip <- switch "r" "release" mainR >>= switch "r" "main"
   check "pin leaked into main" (working roundTrip == working mainR)
   (parentRepo,child) <- detach "remote" "p" "Tester" now both
+  checkRecovery parentRepo
   projected <- extractProject "project" "p" both
   check "project projection excludes descendants" (M.keys (projects (working projected)) == ["p"] &&
     M.null (files (working projected)))
@@ -181,6 +183,22 @@ checkModel = do
   promoted <- editFile "r" "src/main" (Just "text") r
   promoted' <- initProject "r" "src" "src" promoted
   check "promotion" (filesystem (working promoted') == filesystem (working promoted))
+
+checkRecovery :: Repo -> Result ()
+checkRecovery r = do
+  let modes = M.map (const "100755") (files (working r))
+      archive = Archive r modes [("p.bundle",B.pack ['\0','\255'])] "manifest"
+      bytes = encodeArchive archive
+      invalid entry = isLeft (decodeArchive (encodeArchive entry))
+  requireComplete r (root r) (M.keys (projects (working r)))
+  require (isLeft (requireComplete r (root r) [root r])) "recovery accepted a partial export"
+  require (decodeArchive bytes == Right archive) "recovery lost historical membership or metadata"
+  require (all (isLeft . decodeArchive) [L.drop 1 bytes,L.init bytes,bytes <> "extra"])
+          "recovery accepted a malformed archive"
+  require (invalid (Archive r M.empty [] "") &&
+           invalid (Archive r modes [("../state","bad")] "") &&
+           invalid (Archive r modes [("dup","1"),("dup","2")] ""))
+          "recovery accepted incomplete modes or unsafe metadata"
 
 checkSync :: Repo -> Result ()
 checkSync r = do
