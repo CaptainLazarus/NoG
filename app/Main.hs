@@ -6,6 +6,7 @@ import Data.List (stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Time (getCurrentTime)
+import Config
 import Display
 import Git (discoverGit, Conversion(..), convert)
 import Git.Sync (sync)
@@ -37,11 +38,13 @@ usage = unlines
   , "  nog commit [-a] -m MSG      Commit this project and inherited children"
   , "  nog log                      Show this subtree's history"
   , "  nog checkout ID              Restore a whole snapshot (ID from log)"
+  , "  nog config [list|get|set|unset]  Manage branch policies and transfer defaults"
   , "  nog branch [NAME]            List branches or create and switch"
   , "  nog switch NAME              Switch or create a branch, pinning a child"
   , "  nog inherit                  Resume the parent branch"
   , "  nog rename NAME              Rename this child project"
   , "  nog move PARENT              Move this child under another project"
+  , "  Transfers accept --pins auto|preserve|inherit"
   , "  nog extract DEST             Copy this subtree to a new workspace"
   , "  nog detach DEST              Export this child and record its removal"
   , "  nog attach SOURCE            Mount a clean independent workspace here"
@@ -56,7 +59,7 @@ commandUsage command = case command of
   "discover" -> unlines
     [ "Usage: nog discover DIR"
     , "Find Git worktrees recursively and report their branches and pending edits."
-    , "This command is read-only. Git submodules are reported as skipped."
+    , "This command is read-only. Git submodules and nested NoG workspaces are skipped."
     ]
   "import" -> importHelp
   "export" -> exportHelp
@@ -87,14 +90,15 @@ commandUsage command = case command of
   "commit" -> "Usage: nog commit [-a | --all] -m MESSAGE\nCommit this project, optionally including pinned children.\n"
   "log" -> "Usage: nog log\nShow the selected project's history.\n"
   "checkout" -> "Usage: nog checkout ID\nRestore a whole snapshot by commit ID.\n"
+  "config" -> configUsage
   "branch" -> "Usage: nog branch [NAME]\nList branches, or create and switch to NAME.\n"
-  "switch" -> "Usage: nog switch NAME\nSwitch or create a branch, pinning a child when applicable.\n"
+  "switch" -> "Usage: nog switch NAME\nSwitch or create a branch. Root switches apply workspace policies. Child switches pin the child.\n"
   "inherit" -> "Usage: nog inherit\nResume inheriting the parent project's branch.\n"
   "rename" -> "Usage: nog rename NAME\nRename the selected child project.\n"
   "move" -> "Usage: nog move PARENT\nMove the selected child project under PARENT.\n"
-  "extract" -> "Usage: nog extract DEST\nCopy the selected subtree to a fresh workspace.\n"
-  "detach" -> "Usage: nog detach DEST\nExport the selected child and record its removal here.\n"
-  "attach" -> "Usage: nog attach SOURCE\nMount a clean independent workspace as the selected child.\n"
+  "extract" -> "Usage: nog extract DEST [--pins auto|preserve|inherit]\nCopy the selected subtree to a fresh workspace.\n"
+  "detach" -> "Usage: nog detach DEST [--pins auto|preserve|inherit]\nExport the selected child and record its removal here.\n"
+  "attach" -> "Usage: nog attach SOURCE [--pins auto|preserve|inherit]\nMount a clean independent workspace as the selected child.\n"
   _ -> usage
 
 importHelp :: String
@@ -143,7 +147,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.2.1"
+dispatch ["--version"] = putStrLn "nog 0.3.0"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export","sync"] =
@@ -221,15 +225,15 @@ workspaceCommand target args = do
         if current == r then op current else Left "Workspace changed. Retry the command.") >>= run
       saved next = putStrLn ("Recorded " ++ commitId (workspace next,serial next))
       select op = update op >>= projectsView
-      export remove dest = do
+      export mode remove dest = do
         out <- absolute dest
         enclosing <- discover out
         unless (enclosing == Nothing) (problem "Choose a new destination outside existing workspaces.")
         ns <- fresh
-        child <- run (if remove then snd <$> detach ns p who now r else extract ns p r)
+        child <- run (if remove then snd <$> detachWithPins mode ns p who now r else extractWithPins mode ns p r)
         _ <- exportWorkspace out child >>= run
         putStrLn ("Exported to " ++ out)
-        when remove (update (fmap fst . detach ns p who now) >>= saved)
+        when remove (update (fmap fst . detachWithPins mode ns p who now) >>= saved)
   case args of
     ["status"] -> statusWithChanges Summary dir r p dirty
     ["status","--details"] -> statusWithChanges Details dir r p dirty
@@ -245,7 +249,7 @@ workspaceCommand target args = do
           paths = filter (not . isQuiet) options ++ drop 1 literal
           collect path = do
             rel <- relative dir path
-            candidates <- scan dir rel
+            candidates <- scan (not quiet) dir rel
             when (null candidates) (problem ("No eligible files in " ++ path))
             pure candidates
       when (null paths) (problem (commandUsage "add"))
@@ -272,10 +276,12 @@ workspaceCommand target args = do
     ["move",dest] -> do
       q <- relative dir dest >>= project r
       select (moveProject p q)
-    ["extract",dest] -> export False dest
-    ["detach",dest] -> export True dest
-    ["attach",src] -> do
-      source <- absolute src
-      child <- openWorkspace source >>= run
-      update (attach p child who now) >>= saved
+    "config":opts -> configCommand dir r update opts
+    cmd:opts | cmd `elem` ["extract","detach","attach"] -> do
+      (mode,path) <- transferArgs (pinMode (config r)) (commandUsage cmd) opts
+      if cmd == "attach" then do
+        source <- absolute path
+        child <- inspectWorkspace source >>= run
+        update (attachWithPins mode p child who now) >>= saved
+      else export mode (cmd == "detach") path
     _ -> problem "Unknown command or arguments. See nog --help."

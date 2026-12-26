@@ -10,7 +10,7 @@ import Data.Maybe (catMaybes)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import NoG
 import NoG.Git
-import Paths (absolute, fresh)
+import Paths (absolute, fresh, nestedNotice)
 import System.Directory
 import System.Exit (ExitCode(..))
 import System.FilePath
@@ -23,10 +23,7 @@ import Git.Process (command, git, decode, line)
 import Timing (timed)
 
 findRepos :: Bool -> FilePath -> IO [FilePath]
-findRepos = findRepos'
-
-findRepos' :: Bool -> FilePath -> IO [FilePath]
-findRepos' recursive src = do
+findRepos recursive src = do
   entries <- sort <$> listDirectory src
   let found = ".git" `elem` entries
   submodule <- if found then isSubmodule src else pure False
@@ -43,7 +40,9 @@ findReposBody recursive src entries found = do
     let path = src </> entry
     link <- pathIsSymbolicLink path
     directory <- doesDirectoryExist path
-    if entry `elem` [".git",".nog"] || link || not directory then pure [] else findRepos True path
+    if entry `elem` [".git",".nog"] || link || not directory then pure [] else do
+      boundary <- doesPathExist (path </> ".nog")
+      if boundary then hPutStrLn stderr (nestedNotice path) >> pure [] else findRepos True path
   pure ([src | found] ++ nested)
 
 isSubmodule :: FilePath -> IO Bool

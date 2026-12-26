@@ -23,6 +23,7 @@ def run(base):
     call(lab, "nog", "-p", "A", "switch", "topic")
     (lab / "A/file").write_text("pinned")
     call(lab, "nog", "-p", "A", "commit", "-m", "topic work")
+    call(lab, "nog", "config", "set", "policy", "release", "A", "topic")
     projects = call(lab, "nog", "projects")
     log = call(lab, "nog", "log")
     before = snapshot(lab)
@@ -60,6 +61,7 @@ def run(base):
     restore("-o", "restored")
     restored = base / "restored"
     assert call(restored, "nog", "projects") == projects
+    assert call(restored, "nog", "config", "get", "policy", "release", "A") == "topic"
     assert call(restored, "nog", "log") == log
     assert call(restored, "nog", "status", "-P") == ""
     assert (restored / "A/deep/script").stat().st_mode & 0o111

@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name: nog
-version: 0.2.1
+version: 0.3.0
 build-type: Simple
 
 common defaults
@@ -45,5 +45,5 @@ executable nog
   import: defaults
   hs-source-dirs: app
   main-is: Main.hs
-  other-modules: Paths, Ignore, Display, Git, Git.Manifest, Git.Recovery, Git.Sync, Git.Process, Git.Metadata, Git.Read, Timing
+  other-modules: Config, Paths, Ignore, Display, Git, Git.Manifest, Git.Recovery, Git.Sync, Git.Process, Git.Metadata, Git.Read, Timing
   build-depends: nog, process, text, aeson

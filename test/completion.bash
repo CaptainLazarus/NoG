@@ -20,6 +20,7 @@ contains() {
 mapfile -t result < <(complete_for nog '')
 contains import "${result[@]}"
 contains sync "${result[@]}"
+contains config "${result[@]}"
 contains status "${result[@]}"
 
 mapfile -t result < <(complete_for nog import '')
@@ -62,5 +63,19 @@ mapfile -t result < <(complete_for nog -p . export git . '')
 contains --separate "${result[@]}"
 contains --root "${result[@]}"
 contains --depth "${result[@]}"
+
+mapfile -t result < <(complete_for nog config set '')
+contains policy "${result[@]}"
+contains pins "${result[@]}"
+mapfile -t result < <(complete_for nog config set pins '')
+contains inherit "${result[@]}"
+for command in extract detach attach; do
+    mapfile -t result < <(complete_for nog -p . "$command" . '')
+    contains --pins "${result[@]}"
+    mapfile -t result < <(complete_for nog "$command" --pins '')
+    for mode in auto preserve inherit; do
+        contains "$mode" "${result[@]}"
+    done
+done
 
 echo 'Bash completion tests passed.'

@@ -11,11 +11,11 @@ A repository state is the tuple
 
 ```text
 (working snapshot, base frame, commit graph, branch frames,
- branch selections, detached flag, merge-parent map)
+ branch selections, detached flag, merge-parent map, workspace settings)
 ```
 
 A snapshot contains a project tree and project-local file contents stored as
-strict byte strings. NoG-v3 shares one content table across snapshots. A frame
+strict byte strings. NoG-v3 and v4 share one content table per state. A frame
 pairs a snapshot with one commit tip per project. A commit stores its recorded
 frame, previous project tips, affected projects, author, time, message, and
 origin. Branch frames are saved frames identified by `(project, branch)`.
@@ -47,6 +47,11 @@ Every accepted repository state satisfies these properties:
    project, and points only to valid commits.
 10. Repository serialization and deserialization preserve the state and reject
     malformed or invalid data.
+11. Workspace settings contain policy definitions, a transfer preference and
+    the prior selections of temporarily pinned descendants. Every saved
+    selection belongs to a currently pinned non-root project. It records
+    either inheritance or a branch with an existing frame. Detached states
+    have no saved selections. Older formats decode with empty maps and `auto`.
 
 `validateRepo`, `validateGraph`, `validateSelections`, `ProjectTree.validateTree`,
 and `FileSystem.validateFiles` are executable checks for these invariants.
@@ -82,6 +87,28 @@ selection pins that child and its inherited descendants without changing sibling
 or ancestor selections. `inherit` removes that child override and resumes the
 owner's branch.
 
+A policy is a partial map from a root branch name and a descendant project ID
+to a nonempty target branch name. Configuration resolves paths against the
+current project tree. Renames and moves keep the mapping. Policy definitions
+are independent of commit history and may refer to projects absent on the
+current branch. Edits to definitions affect the next root selection.
+
+Root `branch` and `switch` perform the following as one transition.
+
+1. Require every target branch frame to exist before the operation. Ordinary
+   branch creation during the switch cannot satisfy a missing target.
+2. Restore saved explicit pins or resume inheritance, parents first. Apply
+   the ordinary root selection, retaining unrelated pins.
+3. Save each mapped project's explicit selection or absence of a pin. Select
+   mapped branches parent first, keeping each mapped project's current mount.
+   Missing projects or invalid frames reject the transition. Failure leaves
+   selections, settings, history and tracked files unchanged.
+
+A direct child `switch`, `branch` or `inherit` cannot replace a temporary
+policy pin. A subsequent root selection restores the original choices even
+after reopening or deleting the active definition. Historical `checkout`
+clears saved choices along with all selections. Definitions persist.
+
 `renameProject` changes only a project's name. `moveProject` changes only its
 parent relationship. Existing project IDs, local file keys, graph nodes, and
 historical frames remain unchanged until a later commit records the structure.
@@ -91,6 +118,25 @@ workspace identity. `detach` additionally records removal in the parent.
 `attach` accepts only compatible histories, reuses recognized origins, rejects
 conflicting identities and divergent heads, and records the mount as a normal
 structural change.
+
+The invoking workspace supplies the transfer mode unless `--pins` overrides
+it for one operation. The standalone root keeps its active branch on
+extract or detach. Its settings start at the defaults. Detach removes any
+saved overrides for removed projects from the parent.
+
+- `auto` preserves descendant pins. On attachment a matching incoming root
+  resumes inheritance and a differing one stays pinned.
+- `preserve` retains incoming pins and explicitly pins the attached root,
+  including a branch equal to the parent's.
+- `inherit` selects the standalone root's branch throughout an extracted
+  subtree or the destination owner's branch throughout an attached subtree.
+  Use ordinary branch selection to restore contents and tips, clear child
+  pins and save affected branch frames. Other branches remain available.
+
+Nested NoG workspaces form a discovery boundary. Skip their entire subtrees,
+including explicit paths below the boundary. Report a suggestion to use
+`nog attach` during human-readable discovery. Porcelain status and quiet
+add suppress the suggestion. Discovery never changes project membership.
 
 Filesystem discovery applies `.gitignore` and `.nogignore` rules from the
 workspace root through the selected directory. Rules are evaluated in order;

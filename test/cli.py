@@ -5,13 +5,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-def nog(*args, cwd=None, ok=True):
+def nog(*args, cwd=None, ok=True, stderr=False):
     proc = subprocess.run(
         ["nog", *args], cwd=cwd or lab, capture_output=True, text=True,
         env={**os.environ, "NOG_AUTHOR": "NoG Test"},
     )
     assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
-    return proc.stdout if ok else proc.stderr
+    return proc.stderr if stderr or not ok else proc.stdout
 
 
 with TemporaryDirectory() as tmp:
@@ -23,7 +23,7 @@ with TemporaryDirectory() as tmp:
     assert "--separate" in export_help and "--depth N" in export_help
     for command in ["discover", "init", "add", "status", "projects", "commit",
                     "log", "checkout", "branch", "switch", "inherit", "rename",
-                    "move", "extract", "detach", "attach"]:
+                    "move", "extract", "detach", "attach", "config"]:
         assert "Usage: nog " + command in nog(command, "--help", cwd=base)
     lab = base / "Research"
     nog("init", "Research", cwd=base)
@@ -156,3 +156,109 @@ with TemporaryDirectory() as tmp:
     (ignored / "keep.tmp").write_text("changed")
     assert "M  keep.tmp" in nog("status", "--porcelain", cwd=ignored)
     print("CLI lifecycle passed")
+
+
+with TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    lab = base / "Policies"
+    nog("init", "Policies", cwd=base)
+    nog("init", "A")
+    nog("init", "A/B")
+    nog("init", "C")
+    code = lab / "A/B/file"
+    code.write_text("main")
+    nog("add", ".")
+    nog("commit", "-m", "initial")
+    assert nog("config") == "pins auto\n"
+    nog("config", "set", "policy", "publish", ".", "main", ok=False)
+    nog("config", "set", "policy", "publish", "A/B", "stable")
+    nog("-p", "A/B", "switch", "stable")
+    code.write_text("stable")
+    nog("-p", "A/B", "commit", "-m", "ready")
+    nog("-p", "A/B", "inherit")
+    nog("-p", "A/B", "rename", "renamed")
+    nog("-p", "A/renamed", "move", "C")
+    nog("commit", "-m", "move")
+    code = lab / "C/renamed/file"
+    assert nog("config", "get", "policy", "publish", "C/renamed") == "stable\n"
+    assert "policy publish C/renamed stable\n" in nog("config", "list")
+    nog("-p", "C/renamed", "switch", "local")
+    code.write_text("private")
+    nog("-p", "C/renamed", "commit", "-m", "private")
+    nog("config", "set", "policy", "publish", "A", "missing")
+    state = lab / ".nog/state"
+    before = state.read_bytes(), nog("projects"), nog("log")
+    assert "missing" in nog("switch", "publish", ok=False)
+    assert before == (state.read_bytes(), nog("projects"), nog("log"))
+    assert code.read_text() == "private"
+    nog("config", "unset", "policy", "publish", "A")
+    nog("branch", "publish")
+    assert "C/renamed  [stable (pinned)]" in nog("projects")
+    assert code.read_text() == "stable"
+    nog("-p", "C/renamed", "inherit", ok=False)
+    nog("switch", "main")
+    assert "C/renamed  [local (pinned)]" in nog("projects")
+    assert code.read_text() == "private"
+    nog("-p", "C/renamed", "inherit")
+    nog("switch", "publish")
+    nog("config", "unset", "policy", "publish")
+    nog("switch", "main")
+    assert "C/renamed  [main]" in nog("projects")
+    assert code.read_text() == "main"
+
+    nog("-p", "C/renamed", "switch", "local")
+    nog("config", "set", "pins", "inherit")
+    assert nog("config", "get", "pins") == "inherit\n"
+    nog("-p", "C", "extract", "../copy")
+    assert (base / "copy/renamed/file").read_text() == "main"
+    nog("switch", "other", cwd=base / "copy")
+    nog("switch", "main", cwd=base / "copy")
+    assert (base / "copy/renamed/file").read_text() == "main"
+    assert nog("config", cwd=base / "copy") == "pins auto\n"
+    assert code.read_text() == "private"
+    for opts in [["--pins"], ["--pins", "bogus"], ["--pins", "auto", "--pins", "inherit"]]:
+        nog("-p", "C", "detach", "../invalid", *opts, ok=False)
+        assert not (base / "invalid").exists()
+    nog("-p", "C", "detach", "--pins", "preserve", "../saved")
+    assert (base / "saved/renamed/file").read_text() == "private"
+    nog("attach", "../saved", "--pins", "preserve")
+    assert "C  [main (pinned)]" in nog("projects")
+    assert code.read_text() == "private"
+    nog("-p", "C", "detach", "../again", "--pins", "auto")
+    nog("attach", "--pins", "inherit", "../again")
+    assert "C/renamed  [main]" in nog("projects")
+    assert code.read_text() == "main"
+    nog("config", "unset", "pins")
+    assert nog("config") == "pins auto\n"
+    print("Branch policies and transfer preferences passed")
+
+
+with TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    lab = base / "Parent"
+    nog("init", "Parent", cwd=base)
+    nog("init", "Independent", cwd=base)
+    nested = lab / "Independent"
+    (base / "Independent").rename(nested)
+    (nested / "private").write_text("secret")
+    nog("add", "private", cwd=nested)
+    nog("commit", "-m", "independent", cwd=nested)
+    (nested / "hidden/.git").mkdir(parents=True)
+    before = (nested / ".nog/state").read_bytes()
+    assert "nog attach" in nog("discover", ".", stderr=True)
+    assert nog("discover", ".") == "Git repositories found: 0\n"
+    assert "nog attach" in nog("status", stderr=True)
+    assert nog("status", "-P", stderr=True) == ""
+    assert "Independent" not in nog("status", "-P")
+    assert "nog attach" in nog("add", "Independent/private", ok=False)
+    (lab / "visible").write_text("public")
+    assert "nog attach" in nog("add", ".", stderr=True)
+    assert nog("add", "-q", ".", stderr=True) == ""
+    nog("commit", "-m", "parent")
+    assert "Independent" not in nog("projects")
+    assert (nested / ".nog/state").read_bytes() == before
+    nested.rename(base / "Independent")
+    nog("attach", "../Independent")
+    assert (nested / "private").read_text() == "secret"
+    assert "Independent  [main]" in nog("projects")
+    print("Nested workspace discovery passed")

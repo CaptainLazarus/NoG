@@ -47,7 +47,7 @@ addSummary entries = "Tracked " ++ count (length entries) "file" ++ " across " +
   count (S.size (S.fromList (map fst entries))) "project"
   where count n noun = show n ++ " " ++ noun ++ if n == 1 then "" else "s"
 
-data StatusMode = Summary | Details | Porcelain
+data StatusMode = Summary | Details | Porcelain deriving (Eq)
 
 status :: StatusMode -> FilePath -> Repo -> ProjectId -> IO ()
 status mode dir r p = statusWithChanges mode dir r p S.empty
@@ -79,7 +79,7 @@ statusWithChanges mode dir r p dirty = do
                         (_,Nothing) -> 'D'
                         _ -> 'M']
       known = S.fromList [paths M.! q </> f | (q,f) <- M.keys new, S.member q ids]
-  entries <- scan dir (paths M.! p)
+  entries <- scan (mode /= Porcelain) dir (paths M.! p)
   let changes = tracked ++ [(fst (owner r path),'?',path) | path <- entries, S.notMember path known]
       counts = M.fromListWith (+) [((q,flag),1::Int) | (q,flag,_) <- changes]
       summary q path = case structure q path ++ totals of

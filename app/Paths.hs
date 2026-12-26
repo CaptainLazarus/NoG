@@ -1,6 +1,6 @@
-module Paths (absolute, discover, relative, owner, project, scan, fresh) where
+module Paths (absolute, discover, relative, owner, project, scan, nestedNotice, fresh) where
 
-import Control.Monad (foldM, forM, when)
+import Control.Monad (foldM, when)
 import qualified Data.ByteString as B
 import Data.List (inits, isPrefixOf, maximumBy, sort)
 import qualified Data.Map.Strict as M
@@ -11,7 +11,7 @@ import Numeric (showHex)
 import System.Directory
 import System.FilePath
 import System.IO.Error (catchIOError, isDoesNotExistError)
-import System.IO (withBinaryFile, IOMode(ReadMode))
+import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode(ReadMode))
 
 fresh :: IO String
 fresh = do
@@ -60,40 +60,37 @@ project r path = case owner r path of
   (p,"") -> pure p
   _ -> fail ("No project mounted at " ++ path)
 
--- Directory arguments recurse through ordinary directories only.
-scan :: FilePath -> FilePath -> IO [FilePath]
-scan dir rel = do
-  inherited <- ancestorRules rel
-  scanWith inherited rel
-  where
-    ancestorRules path = foldM add [] (map joinPath (init (inits (splitDirectories path))))
-      where
-        add rules rulePath = (rules ++) <$> loadRules (dir </> rulePath) rulePath
+nestedNotice :: FilePath -> String
+nestedNotice path = "Skipping nested NoG workspace at " ++ path ++
+  ". To include it, move it outside the parent and run nog attach SOURCE."
 
-    scanWith inherited path = do
+-- Check each ancestor even for direct arguments such as nested/src/file.
+-- Never load ignore files from across a repository boundary.
+scan :: Bool -> FilePath -> FilePath -> IO [FilePath]
+scan notices dir rel = descend [] (map joinPath (init (inits (splitDirectories rel))))
+  where
+    descend rules [] = visit rules rel
+    descend rules (path:rest) = inside path $ do
+      local <- loadRules (dir </> path) path
+      descend (rules ++ local) rest
+
+    inside "" action = action
+    inside path action = do
+      let full = dir </> path
+      nog <- doesPathExist (full </> ".nog")
+      git <- doesPathExist (full </> ".git")
+      when (nog && notices) (hPutStrLn stderr (nestedNotice path))
+      if nog || git then pure [] else action
+
+    visit rules path = do
       let full = dir </> path
       link <- pathIsSymbolicLink full
       if link then pure [] else do
         directory <- doesDirectoryExist full
-        if not directory then pure [path | not (ignored inherited path False)] else do
+        if ignored rules path directory && (not directory || path /= rel) then pure []
+        else if not directory then pure [path]
+        else inside path $ do
           local <- loadRules full path
-          let rules = inherited ++ local
-          scanDirectory rules full path
-
-    scanDirectory rules full path = do
-      link <- pathIsSymbolicLink full
-      if link then pure [] else do
-        directory <- doesDirectoryExist full
-        if not directory then pure [path] else do
-          nested <- or <$> mapM (doesPathExist . (full </>)) [".nog",".git"]
-          if nested && not (null path) then pure [] else do
-            entries <- sort <$> listDirectory full
-            concat <$> forM entries (visit rules path full)
-
-    visit rules parentPath full item = do
-      let path = if null parentPath then item else parentPath </> item
-          entry = full </> item
-      if item `elem` [".nog", ".git"] then pure [] else do
-        directory <- doesDirectoryExist entry
-        if ignored rules path directory then pure []
-        else if directory then scanWith rules path else scanDirectory rules entry path
+          entries <- sort <$> listDirectory full
+          let children = [path </> item | item <- entries, item /= ".nog", item /= ".git"]
+          concat <$> mapM (visit (rules ++ local)) children

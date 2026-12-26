@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.2.1`.
+Current release: `0.3.0`.
 
 ## Try the CLI
 
@@ -64,6 +64,13 @@ rules, and `!` negation are supported. Ignored untracked files stay out of
 `add` and `status`, while edits and deletions to files already tracked by NoG
 remain visible.
 
+When `nog discover`, `nog add` or `nog status` finds a nested NoG workspace,
+it skips the entire directory and suggests `nog attach` on standard error.
+Quiet add and porcelain status suppress this hint. To bring the projects
+together, move the independent workspace outside the parent, then run
+`nog attach ../Independent` from the intended parent project. This copies
+the tracked content and leaves the independent workspace intact.
+
 `nog status` shows one line per project in the selected subtree. Each line
 counts only that project's own files. Use `nog status --details` (or `nog status -d`) to see paths.
 Status keeps a local metadata/digest manifest in `.nog/manifest`, so repeated
@@ -110,6 +117,52 @@ Extract and detach require a fresh destination outside existing workspaces
 with an existing parent directory. Detach saves the copy before recording
 removal. If the parent update fails, inspect both workspaces before retrying.
 Attach keeps the source workspace. Transfers include tracked files only.
+
+### Workspace settings
+
+Use `nog config` or `nog config list` to see the transfer default and branch
+policies for this workspace. A policy maps a root branch name to one or more
+descendant branches. For example, prepare a `stable` branch on `Parser`,
+then select it whenever the root switches to `release`.
+
+```bash
+nog -p Parser switch stable
+nog -p Parser inherit
+nog config set policy release Parser stable
+nog config get policy release Parser
+nog switch release
+nog projects
+nog switch main
+nog config unset policy release Parser
+```
+
+Paths resolve to project IDs, so mappings follow renames and moves. Any root
+branch name works. Add another mapping with the same root name to select a
+second project. `nog config unset policy release` removes all its mappings.
+Policy edits take effect on the next root `switch` or `branch`. A missing
+project or target branch stops the whole switch. Create target branches first.
+
+A policy temporarily pins each mapped project. While it applies, direct
+switches and `inherit` on that project are blocked. Leaving the root branch
+restores each previous pin or resumes inheritance, even after reopening the
+workspace. Unrelated pins stay in effect. A historical `checkout` clears all
+selections, including saved overrides, and keeps the policy definitions.
+
+Use `--pins MODE` on `extract`, `detach` or `attach` to override the workspace
+default for one operation. For example, `nog config set pins preserve` sets
+the default, `nog config get pins` shows it and `nog config unset pins` resets
+it to `auto`.
+
+| Mode | Extract or detach | Attach |
+|---|---|---|
+| `auto` | Keep the active root branch and descendant pins | Inherit when the incoming root matches its parent, otherwise pin it. Keep descendant pins. |
+| `preserve` | Same as `auto` | Explicitly pin the incoming root even when it matches its parent. Keep descendant pins. |
+| `inherit` | Keep the active root branch and have descendants inherit it | Select the destination parent's branch throughout the incoming subtree and remove its pins. |
+
+Inheritance restores the corresponding branch contents. Other branch heads
+remain available. A new standalone subtree starts with default settings.
+Configured workspaces use NoG-v4 storage and require NoG 0.3.0 or later.
+Workspaces with default settings and no active policy overrides use NoG-v3.
 
 Read the [filesystem limits](DESIGN.md#filesystem-workspaces) before using
 real projects.
@@ -375,10 +428,10 @@ Switching, checkout and transfers require clean working state.
 `extract` projects history onto current members. `detach` also returns a
 parent with the removal recorded. `attach` imports projected changes,
 reuses matching origins, and records the mount. Imported snapshots use
-the destination's surrounding files at attachment time. A returning child
+the destination's surrounding files at attachment time. By default a returning child
 on the parent's branch resumes inheritance. Other branch choices stay pinned.
 Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Configurable branch policies and links remain future work.
+Explicit merges and shared links remain future work.

@@ -122,22 +122,32 @@ transfers currently require a clean workspace.
 - The default `Inherited` scope excludes overridden subtrees. `All`
   (`nog commit --all` or `-a`) includes them in one commit and advances their
   branches. The parent's saved branch retains its own version of pinned children.
-- Overrides are workspace settings. Currently, reattachment resumes inheritance
-  when the returned root matches the parent's branch and keeps differing choices
-  pinned. An explicit import/export preference for transferring overrides is planned.
-
-Planned branch policies will allow an extensible list of special branches such
-as release and dev. A policy may force selections through child overrides and
-map children to specific branches, e.g. release selects stable for PwCC and
-production for CubeSat. Names, precedence, missing targets, restoration of prior
-pins and configuration syntax remain open. No names are reserved today.
+- [Configuration](src/NoG/Config.hs) belongs to one workspace. A root
+  branch name selects a map from stable descendant IDs to branch names.
+  A path is resolved once at configuration time. No names are reserved.
+- Each active policy stores the previous explicit branch or absence of a
+  pin per mapped ID. Switching first restores those selections, then selects
+  the root branch and applies its mappings parent first. This handles direct
+  transitions between policies. Mappings take effect when selecting a root
+  branch, so editing a definition cannot discard the saved selections.
+- Saved selections, settings and branch frames share the workspace journal.
+  NoG-v4 appends configuration to the v3 payload. Readers accept v1 through
+  v3 with default settings. Writers retain v3 for unconfigured workspaces,
+  including byte-compatible recovery archives.
 
 ## Detach and reattach
 
 - `extract` produces an independent copy. `detach` also records removal in
   the parent. Older parent snapshots remain accessible. `attach` mounts a
-  subtree and records the relationship. Dropping an existing NoG folder into
-  another project should eventually offer this operation.
+  subtree and records the relationship. Discovery stops at nested NoG
+  metadata and suggests explicit attachment. The user moves the independent
+  workspace outside the parent first to keep the destination clear.
+- The transfer preference comes from the invoking workspace. `--pins` takes
+  precedence for a single command. `auto` preserves historical behavior,
+  `preserve` retains an explicit root pin on attachment, and `inherit`
+  reselects inherited frames and updates the affected ancestor heads. A
+  standalone root always needs its own selection. Transfer copies branch
+  history and chosen selections without importing another workspace's rules.
 - Project IDs survive transfer. Each independent writer supplies a fresh
   workspace identifier. Commit IDs currently pair that identifier with a counter.
 - Extraction projects commits onto current subtree members. A cross-project
@@ -160,7 +170,7 @@ pins and configuration syntax remain open. No names are reserved today.
    identities and time. GHCi, lifecycle examples and six QuickCheck properties
    exercise the model. Run `stack test` and follow the [demo](README.md#try-it).
 2. **Phase 2 complete for the filesystem milestone.** [Storage](src/NoG/Storage.hs)
-   encodes and validates NoG-v3 repositories. Historical file contents are
+   encodes and validates repository state. Historical file contents are
    strict bytes and are serialized through one shared content table per state
    file. [Workspace](src/NoG/Workspace.hs)
    persists operations and restores tracked files. The [disk tests](test/Workspace.hs)
@@ -187,8 +197,7 @@ pins and configuration syntax remain open. No names are reserved today.
 6. **Phase 5 implemented in the first export milestone.** `nog export git`
    supports separate project repositories with projected histories, scoped by
    invocation context using `--depth`, `--root`, and `--all`. Outputs mirror the
-   project tree and include a provenance manifest. Reverse synchronization
-   and links remain future work.
+   project tree and include a provenance manifest.
 7. **Phase 5.1 implemented in 0.1.4.** Export inspection bypasses the status
    cache. The CLI resolves the anchor from `-p PATH` or the current directory.
    [The Git model](src/NoG/Git.hs) computes the selected repositories in
@@ -205,6 +214,10 @@ pins and configuration syntax remain open. No names are reserved today.
    encodes and validates a versioned archive for complete workspace exports.
    [Git.Recovery](app/Git/Recovery.hs) loads either the archive or an explicit
    workspace. Both supply the same inputs for reconciliation and publication.
+10. **Phase 7 implemented in 0.3.0.** [Branch selection](src/NoG/Branch.hs)
+    applies workspace policies and restores prior pins. [Transfers](src/NoG/Transfer.hs)
+    support configurable pin handling. The CLI reports nested workspace
+    boundaries during discovery.
 
 The original commit ID remains the origin across projections of a shared
 NoG change. For new Git revisions, the origin combines the stable project
@@ -216,7 +229,7 @@ project's Git parents supply its ancestry. No synthetic sync commit is
 needed, including for a no-op sync.
 
 The opt-in archive lives in the root Git metadata directory to keep it out
-of the worktree and ordinary Git commits. It stores the NoG-v3 state,
+of the worktree and ordinary Git commits. It stores the serialized NoG state,
 current file modes, conversion metadata and a copy of the projection manifest
 before its recovery descriptor is added. Keeping the original frames retains
 historical membership even when a project has been detached. The descriptor
