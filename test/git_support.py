@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
@@ -20,6 +21,26 @@ def snapshot(folder):
     return {p.relative_to(folder): (p.stat().st_mtime_ns,
                                     p.read_bytes() if p.is_file() else None)
             for p in folder.rglob("*")}
+
+
+def sync(base, export, source, *args, ok=True):
+    """Both explicit-base sync and standalone recovery leave inputs untouched."""
+    inputs = [base / export]
+    options = []
+    if source is not None:
+        inputs.append(base / source)
+        options = ["--base", source]
+    before = [snapshot(path) for path in inputs]
+    report = call(base, "nog", "sync", "git", export, *options, *args, ok=ok)
+    assert before == [snapshot(path) for path in inputs]
+    assert not list(base.glob(".nog-convert-*"))
+    return report
+
+
+def run_suite(name, run):
+    with TemporaryDirectory() as tmp:
+        run(Path(tmp))
+    print(f"Git {name} suite passed")
 
 
 def seed(path):

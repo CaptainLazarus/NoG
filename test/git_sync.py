@@ -1,18 +1,7 @@
 """Reverse synchronization of manifest-bearing Git exports."""
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from git_support import call, seed_branches, snapshot
-
-
-def sync(base, export, source, *args, ok=True):
-    inputs = [base / export, base / source]
-    before = [snapshot(path) for path in inputs]
-    report = call(base, "nog", "sync", "git", export, "--base", source, *args, ok=ok)
-    assert before == [snapshot(path) for path in inputs]
-    assert not list(base.glob(".nog-convert-*"))
-    return report
+from git_support import run_suite, call, seed_branches, sync
 
 
 def run(base):
@@ -170,6 +159,4 @@ def run(base):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
-        run(Path(tmp))
-    print("Git sync suite passed")
+    run_suite("sync", run)

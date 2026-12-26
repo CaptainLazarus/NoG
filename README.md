@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.3.0`.
+Current release: `0.3.1`.
 
 ## Try the CLI
 
@@ -163,6 +163,8 @@ Inheritance restores the corresponding branch contents. Other branch heads
 remain available. A new standalone subtree starts with default settings.
 Configured workspaces use NoG-v4 storage and require NoG 0.3.0 or later.
 Workspaces with default settings and no active policy overrides use NoG-v3.
+NoG 0.3.1 also improves branch completion and reports project paths in
+configuration, transfer, and synchronization errors.
 
 Read the [filesystem limits](DESIGN.md#filesystem-workspaces) before using
 real projects.
@@ -394,9 +396,9 @@ git diff --check
 
 The Haskell suite checks the model and durability properties. The Python
 scripts exercise the built executable, filesystem lifecycle, Git import,
-export, sync, ignore files, and conversion failure paths. The completion test checks
-the Bash command and option candidates without requiring a particular shell
-profile.
+export, sync, ignore files, and conversion failure paths. The completion test
+checks command, option, and project-branch candidates without requiring a
+particular shell profile.
 
 ## Model
 

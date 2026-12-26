@@ -188,14 +188,16 @@ with TemporaryDirectory() as tmp:
     nog("config", "set", "policy", "publish", "A", "missing")
     state = lab / ".nog/state"
     before = state.read_bytes(), nog("projects"), nog("log")
-    assert "missing" in nog("switch", "publish", ok=False)
+    assert "Missing policy target missing for project A on publish" in nog("switch", "publish", ok=False)
     assert before == (state.read_bytes(), nog("projects"), nog("log"))
     assert code.read_text() == "private"
     nog("config", "unset", "policy", "publish", "A")
     nog("branch", "publish")
     assert "C/renamed  [stable (pinned)]" in nog("projects")
     assert code.read_text() == "stable"
-    nog("-p", "C/renamed", "inherit", ok=False)
+    blocked = nog("-p", "C/renamed", "inherit", ok=False)
+    assert "C/renamed" in blocked and "stable" in blocked and "publish" in blocked
+    assert "C/renamed" in nog("-p", "C/renamed", "branch", "stable", ok=False)
     nog("switch", "main")
     assert "C/renamed  [local (pinned)]" in nog("projects")
     assert code.read_text() == "private"
@@ -230,6 +232,40 @@ with TemporaryDirectory() as tmp:
     assert code.read_text() == "main"
     nog("config", "unset", "pins")
     assert nog("config") == "pins auto\n"
+    for policy in ["zeta", "alpha"]:
+        for path in ["C/renamed", "C", "A"]:
+            nog("config", "set", "policy", policy, path, "main")
+    def check_listing(paths):
+        expected = ["pins auto"] + [
+            f"policy {policy} {path} main"
+            for policy in ["alpha", "zeta"] for path in paths
+        ]
+        assert nog("config", "list").splitlines() == expected
+        assert nog("config").splitlines() == expected
+
+    check_listing(["A", "C", "C/renamed"])
+    nog("-p", "A", "rename", "With spaces")
+    nog("commit", "-m", "change listing order")
+    check_listing(["C", "C/renamed", "With spaces"])
+    before = state.read_bytes()
+    for opts in [
+        ["set", "pins", "wrong"], ["set", "policy", "", "C", "main"],
+        ["set", "policy", "alpha", "C", ""], ["set", "policy", "alpha", "C"],
+        ["unset", "policy", "unknown"], ["get", "pins", "extra"],
+    ]:
+        nog("config", *opts, ok=False)
+        assert state.read_bytes() == before
+    nog("config", "unset", "policy", "alpha", "C/renamed")
+    for verb in ["get", "unset"]:
+        error = nog("config", verb, "policy", "alpha", "renamed", cwd=lab / "C", ok=False)
+        assert "C/renamed" in error and "alpha" in error
+    valid = state.read_bytes()
+    for broken in [valid[:-1], valid + b"extra"]:
+        state.write_bytes(broken)
+        assert "Malformed" in nog("config", "list", ok=False)
+        assert state.read_bytes() == broken
+    state.write_bytes(valid)
+    assert nog("status", "-P") == ""
     print("Branch policies and transfer preferences passed")
 
 

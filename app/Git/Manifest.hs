@@ -106,6 +106,7 @@ checkManifest :: Repo -> [String] -> Manifest -> Result ()
 checkManifest r writers m = do
   let check ok err = unless ok (Left ("Invalid Git export provenance: " ++ err))
       ps = mProjects m
+      location = projectLocation (working r)
       cs = mCommits m
       mapped = M.fromList [(cProjectionCommit c,c) | c <- cs]
       groups = M.fromListWith (++) [(cProjectId c,[c]) | c <- cs]
@@ -122,17 +123,17 @@ checkManifest r writers m = do
         rows = M.findWithDefault [] p groups
         bySource = M.fromList [(cSourceCommit c,cGitHash c) | c <- rows]
         heads = pBranchHeads entry
-    check (pParentId entry == parent (projects (working r) M.! p)) ("parent of " ++ p)
+    check (pParentId entry == parent (projects (working r) M.! p)) ("parent of " ++ location p)
     check (not (pPinned entry) || p /= root r) "the workspace root cannot be pinned"
     check (M.size bySource == length rows && S.size (S.fromList (M.elems bySource)) == length rows)
-          ("ambiguous projected commits for " ++ p)
+          ("ambiguous projected commits for " ++ location p)
     check (M.member (pBranch entry) heads && traverse (`M.lookup` bySource) (pSourceRefs entry) == Just heads)
-          ("branch heads for " ++ p)
+          ("branch heads for " ++ location p)
     forM_ rows $ \c -> do
       let key = cSourceCommit c
       node <- maybe (Left ("Missing base commit " ++ show key)) Right (M.lookup key (graph r))
       check (S.member p (changed node) && origin node == cOriginCommit c && validHash (cGitHash c)
-             && fst (cProjectionCommit c) == pProjectionWorkspaceId entry) ("origin for " ++ p)
+             && fst (cProjectionCommit c) == pProjectionWorkspaceId entry) ("origin for " ++ location p)
       prev <- maybe (Left "Missing projected parent") Right (mapM (`M.lookup` mapped) (cParents c))
       check (all ((== p) . cProjectId) prev && map cSourceCommit prev == projectParents r p key
-             && map cGitHash prev == cGitParents c) ("parents for " ++ p)
+             && map cGitHash prev == cGitParents c) ("parents for " ++ location p)

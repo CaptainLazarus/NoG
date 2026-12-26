@@ -78,4 +78,44 @@ for command in extract detach attach; do
     done
 done
 
+# Exercise completion against the executable built by stack test.
+export PATH="$(stack path --local-install-root)/bin:$PATH"
+temporary=$(mktemp -d)
+trap 'rm -rf -- "$temporary"' EXIT
+cd "$temporary"
+[[ -z $(complete_for nog switch '') ]]
+nog init Lab >/dev/null
+cd Lab
+nog init "A project" >/dev/null
+nog init B >/dev/null
+nog commit -m "initial projects" >/dev/null
+nog -p "A project" switch 'topic with spaces' >/dev/null
+nog -p "A project" switch '$(touch unexpected)' >/dev/null
+nog -p "A project" switch 'feature/one' >/dev/null
+nog -p B switch other >/dev/null
+nog config set policy release "A project" 'feature/one'
+mapfile -t result < <(complete_for nog -p 'A project' switch '')
+contains 'topic with spaces' "${result[@]}"
+contains '$(touch unexpected)' "${result[@]}"
+contains 'feature/one' "${result[@]}"
+[[ ! -e unexpected ]]
+[[ $(complete_for nog -p B switch o) == other ]]
+[[ -z $(complete_for nog -p B switch f) ]]
+[[ $(complete_for nog switch re) == release ]]
+[[ $(complete_for nog branch '') == release ]]
+[[ $(complete_for nog config set policy m) == main ]]
+[[ $(complete_for nog config unset policy '') == release ]]
+[[ $(complete_for nog config get policy '') == release ]]
+[[ $(complete_for nog config set policy release 'A project' f) == feature/one ]]
+[[ -z $(complete_for nog -p missing switch '') ]]
+[[ -z $(complete_for nog switch main '') ]]
+nog checkout 1 >/dev/null
+[[ -z $(complete_for nog switch det) ]]
+# Completion never rebuilds the cache or attempts journal recovery.
+printf 'cache' > .nog/manifest
+[[ $(complete_for nog switch m) == main ]]
+[[ $(cat .nog/manifest) == cache ]]
+printf 'pending' > .nog/pending
+[[ -z $(complete_for nog switch '') ]]
+[[ $(cat .nog/pending) == pending ]]
 echo 'Bash completion tests passed.'

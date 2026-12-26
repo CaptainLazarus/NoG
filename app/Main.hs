@@ -51,6 +51,7 @@ usage = unlines
   , ""
   , "Use nog -p PATH COMMAND to select a project from the workspace."
   , "Paths are relative to the current directory. --all includes pinned children."
+  , "Bash completion suggests project branches for switch and policy targets."
   , "New files need add. Later edits and deletions are picked up automatically."
   ]
 
@@ -147,7 +148,7 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.3.0"
+dispatch ["--version"] = putStrLn "nog 0.3.1"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
 dispatch [command,"git","--help"] | command `elem` ["import","export","sync"] =
@@ -204,18 +205,14 @@ workspaceCommand :: Maybe FilePath -> [String] -> IO ()
 workspaceCommand target args = do
   cwd <- getCurrentDirectory
   dir <- discover cwd >>= maybe (problem "No workspace here. Run nog init first.") pure
-  let statusCommand = case args of
-        ["status"] -> True
-        ["status", "--details"] -> True
-        ["status", "-d"] -> True
-        ["status", "--porcelain"] -> True
-        ["status", "-P"] -> True
-        _ -> False
-  (r, dirty) <- if statusCommand
-    then inspectWorkspaceStatus dir >>= run
-    else do
-      repo <- openWorkspace dir >>= run
-      pure (repo, S.empty)
+  (r,dirty) <- case args of
+    "status":_ -> inspectWorkspaceStatus dir >>= run
+    _ -> do
+      let load = case args of
+            ["--complete",_] -> inspectWorkspaceMetadata
+            _ -> openWorkspace
+      repo <- load dir >>= run
+      pure (repo,S.empty)
   p <- case target of
     Nothing -> fst . owner r <$> relative dir cwd
     Just path -> relative dir path >>= project r
@@ -235,6 +232,7 @@ workspaceCommand target args = do
         putStrLn ("Exported to " ++ out)
         when remove (update (fmap fst . detachWithPins mode ns p who now) >>= saved)
   case args of
+    ["--complete",context] -> completeBranches context r p
     ["status"] -> statusWithChanges Summary dir r p dirty
     ["status","--details"] -> statusWithChanges Details dir r p dirty
     ["status","-d"] -> statusWithChanges Details dir r p dirty

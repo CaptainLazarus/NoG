@@ -8,7 +8,7 @@ import qualified Data.Set as S
 import NoG.Branch (active, clean)
 import NoG.CommitGraph (lineage)
 import NoG.Git (Source(..), Revision(..))
-import NoG.Snapshot (localFiles, subtree)
+import NoG.Snapshot (localFiles, projectLocation, subtree)
 import NoG.Storage (validateRepo)
 import NoG.Types
 
@@ -71,7 +71,7 @@ syncGit ns updates source = do
         Just k -> do
           let c = graph source M.! k
           require (localFiles (tree (recorded c)) p == contents && projectParents source p k == ps)
-                  ("Conflicting origin for project " ++ p ++ " at " ++ h)
+                  ("Conflicting origin for project " ++ projectLocation (working source) p ++ " at " ++ h)
           add k r
         Nothing -> do
           require (M.notMember h exported) ("Missing NoG origin for " ++ h)

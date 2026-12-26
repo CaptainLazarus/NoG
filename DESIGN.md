@@ -218,6 +218,11 @@ transfers currently require a clean workspace.
     applies workspace policies and restores prior pins. [Transfers](src/NoG/Transfer.hs)
     support configurable pin handling. The CLI reports nested workspace
     boundaries during discovery.
+11. **0.3.1 maintenance release.** [Storage](src/NoG/Storage.hs) indexes the
+    shared content table once during decoding. Diagnostics include project
+    paths, configuration listings are path-ordered, and Bash completion reads
+    branch names through a read-only metadata query. The focused tests share
+    their Git fixture helpers and cover malformed configuration state.
 
 The original commit ID remains the origin across projections of a shared
 NoG change. For new Git revisions, the origin combines the stable project

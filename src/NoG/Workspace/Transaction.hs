@@ -1,5 +1,5 @@
 module NoG.Workspace.Transaction
-  ( withWorkspace, inspectWorkspace, inspectWorkspaceStatus, publish, check, result ) where
+  ( withWorkspace, inspectWorkspace, inspectWorkspaceMetadata, inspectWorkspaceStatus, publish, check, result ) where
 
 import Control.Exception (onException)
 import Control.Monad (forM_, unless, when)
@@ -86,13 +86,21 @@ inspectWorkspaceStatus :: FilePath -> IO (Result (Repo, S.Set (ProjectId,FilePat
 inspectWorkspaceStatus dir = result (inspect UseCache dir)
 
 inspect :: CachePolicy -> FilePath -> IO (Repo, S.Set (ProjectId,FilePath))
-inspect policy dir = do
+inspect policy dir = loadMetadata dir >>= refreshObserved policy dir
+
+-- Completion needs only saved branch names and mounts. Avoid reading
+-- tracked files, recovering journals or updating the status cache on Tab.
+inspectWorkspaceMetadata :: FilePath -> IO (Result Repo)
+inspectWorkspaceMetadata = result . loadMetadata
+
+loadMetadata :: FilePath -> IO Repo
+loadMetadata dir = do
   let meta = dir </> ".nog"
   exists <- directory meta
   unless exists (fail "No NoG workspace")
   pending <- regular (meta </> "pending")
   when pending (fail "Open the source workspace to finish recovery before export")
-  load (meta </> "state") >>= refreshObserved policy dir
+  load (meta </> "state")
 
 withWorkspace :: FilePath -> (FilePath -> Repo -> IO Repo) -> IO (Result Repo)
 withWorkspace dir action = result $ do

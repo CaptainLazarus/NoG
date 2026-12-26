@@ -4,7 +4,7 @@ module NoG
   , Project, parent, name, Snapshot, projects, files, Frame, tree, tips
   , Commit, origin, previous, changed, recorded, author, timestamp, message
   , Repo, root, workspace, serial, working, base, graph, mergeParents, branches, selections, detached
-  , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles, projectPaths
+  , newRepo, initProject, editFile, renameProject, moveProject, filesystem, localFiles, projectPaths, projectLocation
   , subtree, validate, commit, history, checkout, active, branch, switch, override, inherit
   , extract, extractProject, detach, attach, extractWithPins, detachWithPins, attachWithPins
   ) where

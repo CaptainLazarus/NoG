@@ -46,14 +46,20 @@ branchFrames r frame ids = M.fromList <$> mapM save (S.toList ids)
 
 branch :: ProjectId -> Branch -> Repo -> Result Repo
 branch p b r = do
-  require (M.notMember (p,b) (branches r)) "Branch exists"
+  require (M.notMember (p,b) (branches r))
+    ("Branch " ++ b ++ " already exists for project " ++ projectLocation (working r) p)
   switch p b r
 
 switch :: ProjectId -> Branch -> Repo -> Result Repo
 switch p b r
   | p == root r = switchRoot b r
-  | M.member p (priorPins (config r)) = Left "Project is selected by the active branch policy"
-  | otherwise = selectBranch False p b r
+  | otherwise = allowManualSelection p r >> selectBranch False p b r
+
+allowManualSelection :: ProjectId -> Repo -> Result ()
+allowManualSelection p r =
+  require (M.notMember p (priorPins (config r)))
+    ("Project " ++ projectLocation (working r) p ++ " is pinned to " ++ active r p ++
+     " by the active branch policy for " ++ active r (root r))
 
 -- Resolve parent selections before descendants that inherit from them.
 ordered :: Repo -> Map ProjectId a -> [(ProjectId,a)]
@@ -67,16 +73,18 @@ switchRoot b r = do
   clean r
   let settings = config r
       rules = M.findWithDefault M.empty b (policies settings)
+      location = projectLocation (working r)
       restore repo (q,Just prior) = selectBranch True q prior repo
       restore repo (q,Nothing) = inheritAtMount q repo
       apply repo (q,target) = do
-        require (M.member q (projects (working repo))) ("Policy project missing on " ++ b ++ ": " ++ q)
+        require (M.member q (projects (working repo)))
+          ("Policy project " ++ location q ++ " is missing on " ++ b)
         selectBranch True q target repo
   -- Ordinary switches create missing heads. Check against the original
   -- graph first so a switch cannot accidentally manufacture a policy target.
-  forM_ (M.toList rules) $ \(q,target) ->
+  forM_ (ordered r rules) $ \(q,target) ->
     require (M.member (q,target) (branches r))
-      ("Missing policy target " ++ target ++ " for project " ++ q ++ " on " ++ b)
+      ("Missing policy target " ++ target ++ " for project " ++ location q ++ " on " ++ b)
   restored <- foldM restore r (ordered r (priorPins settings))
   selected <- selectBranch False (root r) b restored
   let saved = M.mapWithKey (\q _ -> M.lookup q (selections selected)) rules
@@ -114,7 +122,7 @@ override = switch
 
 inherit :: ProjectId -> Repo -> Result Repo
 inherit p r = do
-  require (M.notMember p (priorPins (config r))) "Project is selected by the active branch policy"
+  allowManualSelection p r
   inheritWith False p r
 
 inheritAtMount :: ProjectId -> Repo -> Result Repo

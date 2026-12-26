@@ -2,7 +2,7 @@
 import os
 import resource
 import subprocess
-from git_support import call, seed, seed_branches, snapshot
+from git_support import run_suite, call, seed, seed_branches, snapshot
 
 
 def run(base):
@@ -115,9 +115,4 @@ def run(base):
 
 
 if __name__ == "__main__":
-    from pathlib import Path
-    from tempfile import TemporaryDirectory
-
-    with TemporaryDirectory() as tmp:
-        run(Path(tmp))
-    print("Git import suite passed")
+    run_suite("import", run)

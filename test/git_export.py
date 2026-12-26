@@ -1,6 +1,6 @@
 """NoG-to-Git conversion scenarios."""
 import json
-from git_support import ENV, call, seed, seed_branches, snapshot
+from git_support import run_suite, ENV, call, seed, seed_branches, snapshot
 
 
 def check_modes_and_cache(base):
@@ -180,9 +180,4 @@ def run(base):
 
 
 if __name__ == "__main__":
-    from pathlib import Path
-    from tempfile import TemporaryDirectory
-
-    with TemporaryDirectory() as tmp:
-        run(Path(tmp))
-    print("Git export suite passed")
+    run_suite("export", run)

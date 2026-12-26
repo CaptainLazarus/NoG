@@ -1,5 +1,5 @@
 module NoG.Snapshot
-  ( empty, subtree, projectPaths, localFiles, filesystem, validate, select, combine, outside, splice ) where
+  ( empty, subtree, projectPaths, projectLocation, localFiles, filesystem, validate, select, combine, outside, splice ) where
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
@@ -17,6 +17,14 @@ subtree = PT.members . projects
 
 projectPaths :: Snapshot -> Map ProjectId FilePath
 projectPaths = PT.paths . projects
+
+-- A definition may refer to a project absent from the selected branch.
+projectLocation :: Snapshot -> ProjectId -> FilePath
+projectLocation s = \p -> case M.lookup p paths of
+  Just "" -> "."
+  Just path -> path
+  Nothing -> '@':p
+  where paths = projectPaths s
 
 localFiles :: Snapshot -> ProjectId -> Map FilePath Content
 localFiles = FS.local . files

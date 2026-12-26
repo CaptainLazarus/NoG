@@ -1,6 +1,7 @@
 module Config (configCommand, configUsage, transferArgs) where
 
 import Control.Monad (forM_, void)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 import NoG
 import Paths (project, relative)
@@ -12,6 +13,7 @@ configUsage = unlines
   , "       nog config set policy BRANCH PATH TARGET"
   , "       nog config get policy BRANCH PATH"
   , "       nog config unset policy BRANCH [PATH]"
+  , "List shows the transfer mode, then mappings by policy and project path."
   , "MODE is auto (default), preserve or inherit."
   , "Policy changes apply on the next root branch selection."
   ]
@@ -49,7 +51,8 @@ configCommand dir r update args = case args of
     save (setPolicy b p target)
   ["get","policy",b,path] -> do
     p <- resolve path
-    maybe (fail "No matching policy mapping") putStrLn (M.lookup b rules >>= M.lookup p)
+    maybe (fail ("No mapping for " ++ location p ++ " in policy " ++ b)) putStrLn
+          (M.lookup b rules >>= M.lookup p)
   ["unset","policy",b] -> save (unsetPolicy b Nothing)
   ["unset","policy",b,path] -> resolve path >>= save . unsetPolicy b . Just
   _ -> fail configUsage
@@ -58,9 +61,9 @@ configCommand dir r update args = case args of
     resolve path = relative dir path >>= project r
     pins = modeName (pinMode (config r))
     rules = policies (config r)
-    paths = projectPaths (working r)
+    location = projectLocation (working r)
     list = do
       putStrLn ("pins " ++ pins)
       forM_ (M.toList rules) $ \(b,targets) ->
-        forM_ (M.toList targets) $ \(p,target) ->
-          putStrLn (unwords ["policy",b,M.findWithDefault ('@':p) p paths,target])
+        forM_ (sortOn (location . fst) (M.toList targets)) $ \(p,target) ->
+          putStrLn (unwords ["policy",b,location p,target])

@@ -1,9 +1,7 @@
 """Standalone Git export recovery, including historical project membership."""
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from git_support import call, seed_branches, snapshot
+from git_support import run_suite, call, seed_branches, sync, snapshot
 
 
 def run(base):
@@ -51,11 +49,7 @@ def run(base):
     lab.rename(base / "unavailable")
 
     def restore(*args, ok=True):
-        initial = snapshot(export)
-        report = call(base, "nog", "sync", "git", "export", *args, ok=ok)
-        assert snapshot(export) == initial
-        assert not list(base.glob(".nog-convert-*"))
-        return report
+        return sync(base, "export", None, *args, ok=ok)
 
     assert "0 new commits" in restore("--dry-run")
     restore("-o", "restored")
@@ -117,6 +111,4 @@ def run(base):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
-        run(Path(tmp))
-    print("Git recovery suite passed")
+    run_suite("recovery", run)

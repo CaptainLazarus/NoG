@@ -124,6 +124,38 @@ checkStorage r = do
     check "accepted invalid content reference"
       (decodeRepo (prefix i <> L.drop (L.length (prefix 0)) bytes) == Left "Invalid content reference")
 
+checkConfig :: Repo -> Result ()
+checkConfig r = do
+  pinned <- switch "a" "topic" r
+  let settings = config pinned
+      rules targets = settings { policies = M.singleton "release" targets }
+      saved p b = settings { priorPins = M.singleton p b }
+      invalid =
+        [ settings { policies = M.singleton "" (M.singleton "a" "main") }
+        , rules M.empty, rules (M.singleton "r" "main")
+        , rules (M.singleton "" "main"), rules (M.singleton "a" "")
+        , saved "r" Nothing, saved "b" Nothing, saved "a" (Just "unknown")
+        ]
+  forM_ invalid $ \bad ->
+    check ("accepted malformed settings " ++ show bad) (isLeft (reopen pinned { config = bad }))
+  -- On disk, maps are length-prefixed key/value pairs. A duplicate key
+  -- could otherwise be listed twice while only one value is retrievable.
+  let mapping = ("release" :: Branch,M.singleton ("a" :: ProjectId) ("topic" :: Branch))
+      body = "NoG-v4\n" <> L.drop 7 (encodeRepo pinned)
+      payload pairs = body <> Binary.encode pairs <> Binary.encode Auto <> Binary.encode (priorPins settings)
+      valid = payload [mapping]
+  check "invalid v4 fixture" (decodeRepo valid == setPolicy "release" "a" "topic" pinned)
+  forM_ [payload [mapping,mapping],L.init valid,valid <> "trailing"] $ \bad ->
+    check "accepted malformed configuration bytes" (isLeft (decodeRepo bad))
+  recordedPolicy <- setPolicy "ship" "a" "topic" pinned >>= switch "r" "ship"
+  past <- checkout ("local",1) recordedPolicy >>= reopen
+  check "checkout retained temporary pins or lost policies"
+    (M.null (priorPins (config past)) && policies (config past) == policies (config recordedPolicy))
+  (without,_) <- detach "outside" "p" "Tester" now recordedPolicy
+  absent <- reopen without
+  check "absent policy target was ignored" (isLeft (switch "r" "ship" absent))
+  check "absent project label" (projectLocation (working absent) "a" == "@a")
+
 checkPolicies :: Repo -> Result ()
 checkPolicies r = do
   let value repo = M.lookup "code" (localFiles (working repo) "a")
@@ -179,6 +211,7 @@ checkModel :: Result ()
 checkModel = do
   r <- fixture
   checkStorage r
+  checkConfig r
   checkSync r
   checkPolicies r
   let rejects = isLeft . reopen
@@ -262,7 +295,8 @@ checkModel = do
   other <- put "a" "other" child >>= save "a"
   check "same id conflict" (isLeft (attach "r" other "Tester" now joined))
   conflict <- put "a" "local" both >>= save "a"
-  check "divergence" (isLeft (attach "r" updated "Tester" now conflict))
+  check "divergence did not identify the project"
+    (attach "r" updated "Tester" now conflict == Left "Divergent project histories for PwCC/Parser on main")
   promoted <- editFile "r" "src/main" (Just "text") r
   promoted' <- initProject "r" "src" "src" promoted
   check "promotion" (filesystem (working promoted') == filesystem (working promoted))

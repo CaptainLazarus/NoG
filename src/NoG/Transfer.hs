@@ -1,7 +1,7 @@
 module NoG.Transfer
   ( extract, extractProject, detach, attach, extractWithPins, detachWithPins, attachWithPins ) where
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, forM_)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Time (UTCTime)
@@ -106,10 +106,14 @@ attachWithPins mode owner source who time r = do
             theirs = tree (recorded c)
         in localFiles ours q == localFiles theirs q &&
            fmap name (M.lookup q (projects ours)) == fmap name (M.lookup q (projects theirs))
-  require (and [sameChange q c k | c <- M.elems (graph child), q <- S.toList (changed c),
-                 Just k <- [M.lookup (q,origin c) known]]) "Conflicting origin"
-  require (all compatible (S.toList existing)) "Divergent project histories"
-  require (S.disjoint ids (M.keysSet (projects (working r)) S.\\ existing)) "Duplicate identity"
+  let location = projectLocation (working r)
+  forM_ (M.elems (graph child)) $ \c -> forM_ (changed c) $ \q ->
+    forM_ (M.lookup (q,origin c) known) $ \k ->
+      require (sameChange q c k) ("Conflicting origin for project " ++ location q)
+  forM_ existing $ \q -> require (compatible q)
+    ("Divergent project histories for " ++ location q ++ " on " ++ active r q)
+  forM_ (S.intersection ids (M.keysSet (projects (working r)) S.\\ existing)) $ \q ->
+    Left ("Duplicate identity for project " ++ location q)
   let rest = Frame (outside existing (working r)) (M.withoutKeys (tips (base r)) existing)
       mount f =
         let sub = tree f
@@ -144,7 +148,7 @@ mergeHead extra nodes heads (key@(p,b),incoming) = case M.lookup key heads of
   Just local
     | extends local incoming -> accept
     | extends incoming local -> Right heads
-    | otherwise -> Left ("Divergent branch " ++ p ++ "/" ++ b)
+    | otherwise -> Left ("Divergent branch " ++ b ++ " for project " ++ projectLocation (tree incoming) p)
   where
     accept = Right (M.insert key incoming heads)
     extends older newer = all follows (M.toList (M.restrictKeys (tips older) (subtree (tree older) p)))

@@ -1,4 +1,4 @@
-module Display (StatusMode(..), status, statusWithChanges, addSummary, projectsView, logView, branchView, commitId, location) where
+module Display (StatusMode(..), statusWithChanges, addSummary, projectsView, logView, branchView, commitId, completeBranches) where
 
 import Control.Monad (forM_, when)
 import Data.List (intercalate, sortOn)
@@ -12,25 +12,38 @@ import Paths (owner, scan)
 commitId :: CommitId -> String
 commitId (ns,n) = ns ++ ":" ++ show n
 
-location :: Repo -> ProjectId -> String
-location r p = case projectPaths (working r) M.! p of
-  "" -> "."
-  path -> path
-
 selection :: Repo -> ProjectId -> String
 selection r p
   | detached r = "detached"
   | otherwise = active r p ++ if p /= root r && M.member p (selections r) then " (pinned)" else ""
 
 projectsView :: Repo -> IO ()
-projectsView r = forM_ (sortOn snd (M.toList (projectPaths (working r)))) $ \(p,_) ->
-  putStrLn (location r p ++ "  [" ++ selection r p ++ "]")
+projectsView r = forM_ (sortOn snd (M.toList (projectPaths (working r)))) $ \(p,path) ->
+  putStrLn ((if null path then "." else path) ++ "  [" ++ selection r p ++ "]")
+
+branchNames :: Repo -> ProjectId -> S.Set Branch
+branchNames r p = if detached r then names else S.insert (active r p) names
+  where names = S.fromList [b | (q,b) <- M.keys (branches r), q == p]
+
+-- Internal Bash protocol. NUL keeps whitespace and shell syntax literal.
+completeBranches :: String -> Repo -> ProjectId -> IO ()
+completeBranches context r p = forM_ candidates $ \b -> putStr (b ++ "\0")
+  where
+    configured = M.keysSet (policies (config r))
+    names = branchNames r p
+    applicable = if p == root r then configured else S.empty
+    candidates = case context of
+      "switch" -> names <> applicable
+      "branch" -> S.difference applicable names
+      "policy" -> configured
+      "root" -> branchNames r (root r) <> configured
+      "target" -> S.fromList [b | (q,b) <- M.keys (branches r), q == p]
+      _ -> S.empty
 
 branchView :: Repo -> ProjectId -> IO ()
 branchView r p = do
-  let names = S.fromList [b | (q,b) <- M.keys (branches r), q == p]
   when (detached r) (putStrLn "* detached")
-  forM_ (if detached r then names else S.insert (active r p) names) $ \b ->
+  forM_ (branchNames r p) $ \b ->
     putStrLn ((if not (detached r) && b == active r p then "* " else "  ") ++ b)
 
 logView :: Repo -> [CommitId] -> IO ()
@@ -48,9 +61,6 @@ addSummary entries = "Tracked " ++ count (length entries) "file" ++ " across " +
   where count n noun = show n ++ " " ++ noun ++ if n == 1 then "" else "s"
 
 data StatusMode = Summary | Details | Porcelain deriving (Eq)
-
-status :: StatusMode -> FilePath -> Repo -> ProjectId -> IO ()
-status mode dir r p = statusWithChanges mode dir r p S.empty
 
 statusWithChanges :: StatusMode -> FilePath -> Repo -> ProjectId
                   -> S.Set (ProjectId,FilePath) -> IO ()
@@ -94,7 +104,7 @@ statusWithChanges mode dir r p dirty = do
     Summary -> forM_ mounts $ \(q,path) ->
       putStrLn (label path ++ "  [" ++ selection r q ++ "]  " ++ summary q path)
     Details -> do
-      putStrLn ("Project " ++ location r p ++ "  [" ++ selection r p ++ "]")
+      putStrLn ("Project " ++ label (paths M.! p) ++ "  [" ++ selection r p ++ "]")
       forM_ mounts $ \(q,path) -> forM_ (structure q path) $ \change ->
         putStrLn ("  " ++ label path ++ "  " ++ change)
       rows "  " id
