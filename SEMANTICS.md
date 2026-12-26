@@ -14,7 +14,8 @@ A repository state is the tuple
  branch selections, detached flag, merge-parent map)
 ```
 
-A snapshot contains a project tree and project-local file contents. A frame
+A snapshot contains a project tree and project-local file contents stored as
+strict byte strings. NoG-v3 shares one content table across snapshots. A frame
 pairs a snapshot with one commit tip per project. A commit stores its recorded
 frame, previous project tips, affected projects, author, time, message, and
 origin. Branch frames are saved frames identified by `(project, branch)`.
@@ -47,7 +48,7 @@ Every accepted repository state satisfies these properties:
 10. Repository serialization and deserialization preserve the state and reject
     malformed or invalid data.
 
-`validateRepo`, `validateGraph`, `validateSelections`, `ProjectTree.validate`,
+`validateRepo`, `validateGraph`, `validateSelections`, `ProjectTree.validateTree`,
 and `FileSystem.validateFiles` are executable checks for these invariants.
 
 ## Operation laws
@@ -58,13 +59,19 @@ unchanged and reports an error.
 `editFile` changes one project-local file in `working`. It cannot change the
 project tree, write outside the project, or create a collision.
 
-`commit(project, scope)`:
+`initProject` (`nog init DIR` inside a workspace) promotes the named directory.
+It reassigns existing tracked files and nested project mounts under that path
+without changing rendered file paths or tracking new files.
 
-- requires a non-detached state and a non-empty selected scope;
-- records the selected working files and project relationships;
-- advances the selected project and affected ancestor tips;
-- leaves excluded edits pending in `working`;
-- leaves the immutable graph and earlier frames addressable.
+`commit(project, scope)` uses `Inherited` by default. An explicit `All`
+(`nog commit --all` or `-a`) includes pinned descendants in the selected
+subtree and preserves their branch selections. Committing requires a
+non-detached state and at least one change in scope.
+
+A commit records the selected working files and project relationships.
+It advances tips for changed projects and updates affected branch heads
+up the hierarchy to the nearest branch selection. Excluded edits stay pending
+in `working`. Earlier graph nodes and frames remain immutable and addressable.
 
 `checkout(commit)` restores that commit's recorded frame, clears branch
 selections, marks the state detached, and retains the graph and branch frames.
@@ -147,39 +154,41 @@ refinement obligations against the pure model.
 
 ## Separate Git export scope
 
-Separate Git export is a Phase 5 operation. Its anchor is the project selected
-by the invocation context (an explicit project selector remains a future CLI
-extension). The default scope is
-the anchor's direct child projects:
+For `nog export git DIR --separate`, the anchor defaults to the project
+containing the invocation directory, or the workspace root when invoked
+outside `DIR`. An explicit `nog -p PATH export git DIR --separate` overrides
+this choice. Resolve `PATH` relative to the invocation directory and require
+an exact project mount within the source workspace. Reject `-p` for combined
+export.
 
 ```text
---depth N   include descendant project levels up to N; default N is 1
+--depth N   include descendant project levels 1 through N (default 1)
 --root      additionally export the anchor project itself
 --all       include every descendant project instead of using --depth
 ```
 
-`--root` and `--all` are independent choices. The anchor's own files are
-exported only when `--root` is present. A finite depth must not silently drop
-project history; an export that would leave a deeper project unrepresented
-must report that the scope is too shallow. Separate exports remain fresh,
-copy-based outputs, and project boundaries, branch pins, and shared origins
-are recorded in an export manifest because ordinary Git repositories do not
-encode them.
+Depth counts project edges. A multi-directory mount counts as one edge.
+`--root` and `--all` are independent. Depth zero selects only the anchor
+when `--root` is present. Reject a negative depth or an empty selection.
+For a nonempty selection, a finite depth intentionally omits deeper projects.
+Both dry runs and exports list every omitted descendant by anchor-relative
+path. Each selected project retains its entire project-local history,
+including branch names and parent relationships.
 
-Separate export must remain suitable for a later Git-to-NoG update path:
+Repositories mirror anchor-relative mounts in a fresh destination. Only
+`--root` places a repository at the destination itself. Reserve the top-level
+`nog-export.json` for the manifest. Before writing, reject any selected mount
+or checked-out tracked file that would occupy it or require it as a directory.
+Apply the same check to dry runs. The name remains usable below that level.
 
-- Every output repository records the stable NoG workspace ID and project ID.
-- Every projected Git commit maps to its NoG origin commit and project.
-- A NoG commit projected into several repositories keeps one shared origin ID;
-  the Git commits may have different hashes because their trees differ.
-- Project-local parent mappings and branch names are preserved. Histories are
-  never squashed or rebased during projection.
-- The manifest records project paths, parent relationships, selected branches,
-  projection version, and source ref provenance.
-- A finite export scope intentionally omits deeper descendant projects, but it
-  never silently omits history belonging to a project that was selected.
-- A future import of a manifest-bearing export must recognize existing origins,
-  avoid duplicating known commits, and report divergent edits explicitly.
+The v1 manifest records the source workspace and anchor IDs, project IDs,
+paths, parents, active branches, projection workspace IDs and commit origins.
+Each repository's `.git/nog-commits` maps projected IDs to Git hashes. A shared
+NoG commit retains one origin across projections even when Git hashes differ.
+
+Future reverse synchronization requires explicit pins, source ref provenance,
+branch heads and parent mappings. It must reuse known origins, avoid duplicate
+commits and report divergent edits.
 
 Git submodules are a deliberate discovery boundary. A `160000` gitlink and its
 checked-out repository are skipped rather than flattened into ordinary files;

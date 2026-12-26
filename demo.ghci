@@ -1,3 +1,4 @@
+:set -XOverloadedStrings
 import NoG
 import Data.Time (UTCTime)
 let t = read "2026-12-21 00:00:00 UTC" :: UTCTime

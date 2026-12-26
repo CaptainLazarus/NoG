@@ -46,8 +46,8 @@ current conversion modes.
 | Project tree | Stable project identities, names, parents and file ownership |
 | Commit graph | Immutable snapshots and ancestry across projects |
 
-A directory becomes a project explicitly through `initProject` (future
-`nog init`). Promotion adopts existing files and nested project mounts.
+A directory becomes a project explicitly through `initProject` or the CLI's
+`nog init DIR`. Promotion adopts existing tracked files and nested project mounts.
 Directories without a project boundary belong to the nearest owning project.
 Automatic promotion of new directories is a planned workspace option, off by default.
 
@@ -119,8 +119,8 @@ transfers currently require a clean workspace.
   switches until explicitly removed with `inherit`.
 - Switching creates missing branches on demand. Existing branches restore
   recorded state. Branch creation from a historical checkout preserves later work.
-- The default `Inherited` scope excludes overridden subtrees. `All` (future
-  `--all`) includes them in one coordinated commit, advancing the corresponding
+- The default `Inherited` scope excludes overridden subtrees. `All`
+  (`nog commit --all` or `-a`) includes them in one commit and advances their
   branches. The parent's saved branch retains its own version of pinned children.
 - Overrides are workspace settings. Currently, reattachment resumes inheritance
   when the returned root matches the parent's branch and keeps differing choices
@@ -187,15 +187,15 @@ pins and configuration syntax remain open. No names are reserved today.
 6. **Phase 5 implemented in the first export milestone.** `nog export git`
    supports separate project repositories with projected histories, scoped by
    invocation context using `--depth`, `--root`, and `--all`. Outputs mirror the
-   project tree and include a provenance manifest; reverse synchronization and
-   links remain future work.
-
-Separate export scope is defined by the semantic contract: `--depth N` defaults
-to direct children (`N = 1`), `--root` includes the anchor project, and `--all`
-selects every descendant. The anchor comes from the selected project context
-or an explicit project path. Separate exports must also retain stable NoG
-identities, origin mappings, branch names, parent relationships, and a
-projection manifest so a later Git-to-NoG update can reconcile histories.
+   project tree and include a provenance manifest. Reverse synchronization
+   and links remain future work.
+7. **Phase 5.1 implemented in 0.1.4.** Export inspection bypasses the status
+   cache. The CLI resolves the anchor from `-p PATH` or the current directory.
+   [The Git model](src/NoG/Git.hs) computes the selected repositories in
+   parent-first order, lists omitted descendants and checks the output paths
+   against `nog-export.json` before publication. [Mode lookup](app/Git/Metadata.hs)
+   uses the origin of each project tip to recover imported executable modes
+   after projection. See [separate export scope](SEMANTICS.md#separate-git-export-scope).
 
 Phase 4 conversion now preserves executable modes, includes staged and
 unstaged working-tree edits, exports mixed project tips through synthetic
@@ -205,15 +205,20 @@ consume storage proportional to their snapshots.
 ## Filesystem workspaces
 
 The caller chooses a trusted workspace root and supplies identities and time.
-Only explicitly tracked files participate. NoG reads them on every operation,
-including edits and deletions outside NoG. Untracked files block colliding
+Only explicitly tracked files participate. Status can reuse cached digests for
+unchanged files. Other operations read tracked files directly to include
+external edits and deletions. Untracked files block colliding
 writes even if their bytes match. Project directories are created on demand.
 Empty directories can remain after moves, checkout or rollback. NoG rejects
 file/directory replacements, nested repositories along managed paths, symbolic
-links, multiply linked files and special files. Contents use one character per
-byte. Permissions and timestamps are unversioned in ordinary NoG workspaces;
-Git conversion preserves regular-file executable modes. Replacements
-use private temporary files. Ignore rules remain open. The CLI supplies IDs from the OS random source.
+links, multiply linked files and special files. File contents use strict
+`ByteString` values. Ordinary NoG workspaces leave permissions and timestamps
+unversioned. Git conversion preserves regular-file executable modes. Replacements
+use private temporary files. The CLI supplies IDs from the OS random source.
+
+For untracked discovery, `add` and `status` apply `.gitignore` then `.nogignore`
+in each directory from the workspace root down. The last matching rule wins.
+Matching a rule never hides edits or deletions of a tracked file.
 
 ### Durability and recovery
 

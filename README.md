@@ -48,7 +48,8 @@ nog switch main
 ```
 
 The first commit starts at the root. Inside a workspace, `nog init DIR`
-creates or promotes a nested project. Use `nog add` to track new files.
+creates or promotes a nested project. The project takes ownership of tracked
+files and nested projects under that path. Use `nog add` to track new files.
 It reads directories recursively and skips symlinks, metadata and nested
 repositories. There is no staging area. Further edits and deletions of
 tracked files are included automatically when you commit their project.
@@ -85,6 +86,9 @@ and newline as `\\`, `\t`, `\r` and `\n`.
 Commands default to the nearest project containing your current directory.
 Use `nog -p PATH COMMAND` to select a project explicitly. Paths are relative
 to your current directory. `nog projects` lists mounts and branch selections.
+By default, `nog commit` includes descendants that inherit the selected
+project's branch. Use `nog commit --all -m "Message"` (or `-a`) to include
+pinned descendants in the same commit. Sibling edits stay pending.
 Use a full ID from `nog log` for checkout or just the number for a local
 commit. Checkout restores the whole workspace. Use `nog branch NAME` at the
 root to start work from that point.
@@ -156,17 +160,45 @@ edits, remote-only refs, stashes, hooks and local configuration.
 
 Export requires a clean NoG root on a branch. Both export and dry runs read
 tracked files directly and leave the source's status cache untouched.
-By default, export builds one Git repository.
-Root branches use matching commits where possible and synthetic integration
+By default, export builds one Git repository. Root branches use matching
+commits where possible and synthetic integration
 commits for mixed project tips. Other commits remain addressable through
 `refs/nog/commits/`. Combined and separate exports preserve executable modes
 recorded at Git import, even for files since deleted. Where no import record
 exists, export uses the current file's executable bit or defaults to a regular
-non-executable file if it is absent. Export verifies bytes, modes and parent lists, runs
-Git's integrity check and records the ID mapping in `.git/nog-commits`.
+non-executable file if it is absent. Export verifies bytes, modes and parent
+lists, runs Git's integrity check and records the ID mapping in `.git/nog-commits`.
 Git IDs can change. Git does not encode NoG's
 project boundaries, empty mounts or branch pins, and original Git tags
 are available in the bundles. Keep the NoG source for that information.
+
+### Separate Git repositories
+
+`nog export git DIR --separate` (or `-s`) creates one repository per selected
+project. Each contains that project's own files and history. The output
+mirrors the project paths below the anchor. From outside `DIR`, the anchor
+defaults to the workspace root. Inside `DIR`, it defaults to the project
+containing your current directory. To override either default, put `-p PATH`
+before `export`. The path must name a project in `DIR` and is resolved from
+your current directory.
+
+```bash
+nog export git Research -s -n
+nog export git Research -s -R -a -o Research-Git
+nog -p Research/Parser export git Research -s -R -D 0 -o Parser-Git
+```
+
+- `--depth N` (`-D N`) counts project levels. The default of 1 includes direct
+  children, even when a mount spans several directories. Both dry runs and
+  exports list deeper descendants omitted by the limit.
+- `--all` (`-a`) includes every descendant regardless of depth.
+- `--root` (`-R`) adds the anchor itself. Combine it with `--depth 0` to
+  export the anchor alone. An empty selection is an error.
+
+The top-level `nog-export.json` records project IDs, paths, selected branches
+and commit origins. Export fails before writing if a selected project or
+tracked file would occupy that path or need it as a directory. Files named
+`nog-export.json` inside child repositories are safe.
 
 ## Library and tests
 
@@ -247,8 +279,9 @@ profile.
 
 ## Model
 
-- The filesystem is a tree of relative paths. File contents are strings,
-  ordinary directories are implicit, and project roots can be empty.
+- The filesystem is a tree of relative paths. File contents are strict
+  `ByteString` values (`Content`). Ordinary directories are implicit, and
+  project roots can be empty.
   Use `editFile` with `Just content` to write and `Nothing` to delete.
 - The project tree assigns stable IDs to named mounts. Supply unique IDs
   when creating projects. `initProject` promotes a directory and adopts
@@ -280,10 +313,5 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Separate Git exports are available with `nog export git DIR --separate` (or `-s`).
-Use `--depth N` (or `-D N`, default `1`), `--root` (or `-R`), or `--all` (or `-a`); run the command from a
-project directory to make that project the export anchor. Reverse
-synchronization, configurable policies and links remain future work.
-
-Git submodules are skipped during discovery and import. Their `160000` gitlink
-and checked-out files remain under Git's control as a separate repository.
+Reverse synchronization, configurable branch policies and links remain
+future work.
