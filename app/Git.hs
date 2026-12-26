@@ -3,7 +3,6 @@ module Git (discoverGit, Conversion(..), convert) where
 import Control.Monad (foldM, forM_, forM, unless, when, void)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map.Strict as M
-import Data.List (intercalate)
 import Data.Maybe (fromMaybe)
 import Data.IORef
 import Data.Time (getCurrentTime)
@@ -19,6 +18,7 @@ import System.FilePath
 import System.IO
 import System.Process
 import Text.Read (readMaybe)
+import Git.Manifest (writeManifest)
 import Git.Metadata
 import Git.Process (command, git, decode, encode, line)
 import Git.Read (findRepos, localRefs, discoverGit, trackedPaths, treeEntries, readTree, readSource)
@@ -299,7 +299,11 @@ exportSeparate src source anchor depth includeRoot includeAll finish = do
       let target = out </> mount
       unless (null mount) (createDirectoryIfMissing True (takeDirectory target))
       timed ("export Git project " ++ root projected) (exportGit modes projected (\write -> write target))
-    writeFile (out </> manifestPath) (manifest source anchor depth includeRoot includeAll projections)
+    -- Keep the generated manifest out of an ordinary git add at the root.
+    when includeRoot $ do
+      createDirectoryIfMissing True (out </> ".git/info")
+      appendFile (out </> ".git/info/exclude") ("/" ++ manifestPath ++ "\n")
+    writeManifest out source anchor depth includeRoot includeAll projections
 
 anchorProject :: FilePath -> Repo -> FilePath -> ProjectId
 anchorProject src r current =
@@ -307,49 +311,3 @@ anchorProject src r current =
   in if isAbsolute rel || any (== "..") (splitDirectories rel)
        then root r
        else fst (owner r (if rel == "." then "" else rel))
-
-manifest :: Repo -> ProjectId -> Int -> Bool -> Bool
-         -> [(ProjectId,FilePath,Repo)] -> String
-manifest source anchor depth includeRoot includeAll entries =
-  unlines
-    [ "{"
-    , "  \"format\": \"nog-separate-git-v1\","
-    , "  \"workspace_id\": " ++ jsonString (workspace source) ++ ","
-    , "  \"anchor_project\": " ++ jsonString anchor ++ ","
-    , "  \"depth\": " ++ show depth ++ ","
-    , "  \"include_root\": " ++ jsonBool includeRoot ++ ","
-    , "  \"include_all\": " ++ jsonBool includeAll ++ ","
-    , "  \"projects\": ["
-    , intercalate ",\n" (map projectEntry entries)
-    , "  ],"
-    , "  \"commits\": ["
-    , intercalate ",\n" (map commitEntry (concatMap (M.toList . graph . thd3) entries))
-    , "  ]"
-    , "}"
-    ]
-  where
-    projectEntry (p,path,r) = "    {\"id\": " ++ jsonString p
-      ++ ", \"path\": " ++ jsonString path
-      ++ ", \"parent_id\": " ++ maybe "null" jsonString (parent =<< M.lookup p (projects (working source)))
-      ++ ", \"branch\": " ++ jsonString (active r (root r))
-      ++ ", \"projection_workspace_id\": " ++ jsonString (workspace r) ++ "}"
-    commitEntry (k,c) = "    {\"projection_commit\": " ++ jsonId k
-      ++ ", \"origin_commit\": " ++ jsonId (origin c) ++ "}"
-    thd3 (_,_,x) = x
-
-jsonBool :: Bool -> String
-jsonBool True = "true"
-jsonBool False = "false"
-
-jsonId :: CommitId -> String
-jsonId (ns,n) = "[" ++ jsonString ns ++ ", " ++ show n ++ "]"
-
-jsonString :: String -> String
-jsonString value = '"' : concatMap escapeJson value ++ "\""
-  where
-    escapeJson '"' = "\\\""
-    escapeJson '\\' = "\\\\"
-    escapeJson '\n' = "\\n"
-    escapeJson '\r' = "\\r"
-    escapeJson '\t' = "\\t"
-    escapeJson c = [c]

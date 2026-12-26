@@ -110,7 +110,7 @@ def run(base):
     assert not (separate / "A/child/.git").exists()
     assert call(separate / "A", "git", "ls-tree", "-r", "--name-only", "main").splitlines() == ["run.sh", "test file"]
     manifest = json.loads((separate / "nog-export.json").read_text())
-    assert manifest["format"] == "nog-separate-git-v1"
+    assert manifest["format"] == "nog-separate-git-v2"
     assert {entry["path"] for entry in manifest["projects"]} == {"A", "lib/B"}
     assert all("origin_commit" in entry for entry in manifest["commits"])
 

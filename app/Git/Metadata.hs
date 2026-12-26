@@ -1,5 +1,5 @@
 module Git.Metadata
-  ( ExportModes, setGitMode, readExportModes, frameModes ) where
+  ( ExportModes(..), setGitMode, fileMode, readExportModes, frameModes ) where
 
 import qualified Data.Map.Strict as M
 import NoG
@@ -36,10 +36,13 @@ readExportModes dir source = do
   historyModes <- readModeTable dir
   let snapshot = working source
       paths = projectPaths snapshot
-      current (p,file) _ = do
-        st <- P.getSymbolicLinkStatus (dir </> (paths M.! p) </> file)
-        pure (if P.fileMode st `P.intersectFileModes` 0o111 /= 0 then "100755" else "100644")
+      current (p,file) _ = fileMode (dir </> (paths M.! p) </> file)
   ExportModes historyModes <$> M.traverseWithKey current (files snapshot)
+
+fileMode :: FilePath -> IO String
+fileMode path = do
+  st <- P.getSymbolicLinkStatus path
+  pure (if P.fileMode st `P.intersectFileModes` 0o111 /= 0 then "100755" else "100644")
 
 -- Each project in a mixed frame has its own tip. The origin of that tip
 -- uses the IDs recorded by import, even in a separate Git repository.

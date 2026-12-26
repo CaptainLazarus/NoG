@@ -19,10 +19,18 @@ contains() {
 
 mapfile -t result < <(complete_for nog '')
 contains import "${result[@]}"
+contains sync "${result[@]}"
 contains status "${result[@]}"
 
 mapfile -t result < <(complete_for nog import '')
 contains git "${result[@]}"
+
+mapfile -t result < <(complete_for nog sync '')
+contains git "${result[@]}"
+mapfile -t result < <(complete_for nog sync git . '')
+for option in --base --dry-run -n --output -o; do
+    contains "$option" "${result[@]}"
+done
 
 mapfile -t result < <(complete_for nog export git . '')
 contains --separate "${result[@]}"

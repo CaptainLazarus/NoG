@@ -8,6 +8,7 @@ import qualified Data.Set as S
 import Data.Time (getCurrentTime)
 import Display
 import Git (discoverGit, Conversion(..), convert)
+import Git.Sync (sync)
 import NoG
 import NoG.Workspace
 import Paths
@@ -27,6 +28,7 @@ usage = unlines
   , "  nog import git DIR [-r] (-n | -o NEW_DIR)"
   , "  nog export git DIR (-n | -o NEW_DIR)"
   , "    add -s [-D N | -a] [-R] for one Git repo per project (supports -p PATH)"
+  , "  nog sync git EXPORT --base WORKSPACE (-n | -o NEW_DIR)"
   , "  nog init [DIR]               Create a workspace or nested project"
   , "  nog add [-q | --quiet] PATH... Track files or directories recursively"
   , "  nog status                   Summarize each project (-d/--details or -P/--porcelain)"
@@ -57,6 +59,14 @@ commandUsage command = case command of
     ]
   "import" -> importHelp
   "export" -> exportHelp
+  "sync" -> unlines
+    [ "Usage: nog sync git EXPORT --base WORKSPACE (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
+    , "Bring changes from a separate Git export into a fresh NoG workspace."
+    , "  --base WORKSPACE  clean, selected source workspace or previous sync result"
+    , "  -n, --dry-run     check histories and pending edits without writing files"
+    , "  -o, --output DIR  verify and publish a new copy, leaving both inputs intact"
+    , "Divergent branches stop sync. Resolve them in Git before retrying."
+    ]
   "init" -> "Usage: nog init [DIR]\nCreate a NoG workspace or nested project.\n"
   "add" -> unlines
     [ "Usage: nog add [-q | --quiet] [--] PATH..."
@@ -129,14 +139,15 @@ run = either (problem . tidy) pure
 dispatch :: [String] -> IO ()
 dispatch [] = putStr usage
 dispatch [arg] | arg `elem` ["help","--help","-h"] = putStr usage
-dispatch ["--version"] = putStrLn "nog 0.1.4"
+dispatch ["--version"] = putStrLn "nog 0.2.0"
 dispatch [command,"--help"] = putStr (commandUsage command)
 dispatch [command,"-h"] = putStr (commandUsage command)
-dispatch [command,"git","--help"] | command `elem` ["import","export"] =
+dispatch [command,"git","--help"] | command `elem` ["import","export","sync"] =
   putStr (commandUsage command)
-dispatch [command,"git","-h"] | command `elem` ["import","export"] =
+dispatch [command,"git","-h"] | command `elem` ["import","export","sync"] =
   putStr (commandUsage command)
 dispatch ["discover",dir] = discoverGit dir
+dispatch ("sync":"git":dir:opts) = sync dir opts
 dispatch ("import":"git":dir:opts) = convert Import dir opts
 dispatch ("export":"git":dir:opts) = convert (Export Nothing) dir opts
 dispatch ("-p":_:"export":args) | args `elem` [["--help"],["-h"],["git","--help"],["git","-h"]] =

@@ -4,7 +4,7 @@
 #   ~/.local/share/bash-completion/completions/nog
 # or /usr/share/bash-completion/completions/nog.
 
-_nog_commands='discover import export init add status projects commit log checkout branch switch inherit rename move extract detach attach'
+_nog_commands='discover import export sync init add status projects commit log checkout branch switch inherit rename move extract detach attach'
 
 _nog_complete_paths() {
     local cur=$1
@@ -52,7 +52,7 @@ _nog_complete() {
     fi
 
     previous=${COMP_WORDS[COMP_CWORD-1]:-}
-    if [[ $previous == '-p' || $previous == '--output' || $previous == '-o' ]]; then
+    if [[ $previous == '-p' || $previous == '--output' || $previous == '-o' || $previous == '--base' ]]; then
         _nog_complete_dirs "$cur"
         return
     fi
@@ -61,13 +61,15 @@ _nog_complete() {
         discover)
             _nog_complete_dirs "$cur"
             ;;
-        import)
+        import|sync)
             if (( COMP_CWORD == command_index + 1 )); then
                 _nog_complete_words "$cur" 'git'
             elif [[ ${COMP_WORDS[command_index+1]:-} != 'git' ]]; then
                 _nog_complete_words "$cur" 'git'
             elif (( COMP_CWORD == command_index + 2 )); then
                 _nog_complete_dirs "$cur"
+            elif [[ $command == sync ]]; then
+                _nog_complete_words "$cur" '--base --dry-run -n --output -o'
             else
                 _nog_complete_words "$cur" '--recursive -r --dry-run -n --output -o'
             fi

@@ -196,6 +196,20 @@ pins and configuration syntax remain open. No names are reserved today.
    against `nog-export.json` before publication. [Mode lookup](app/Git/Metadata.hs)
    uses the origin of each project tip to recover imported executable modes
    after projection. See [separate export scope](SEMANTICS.md#separate-git-export-scope).
+8. **Phase 6 implemented in 0.2.0.** [Git.Manifest](app/Git/Manifest.hs)
+   writes and checks a v2 projection manifest. [Git.Sync](app/Git/Sync.hs)
+   reads Git worktrees, preserves conversion metadata and verifies a private
+   copy before publication. [NoG.GitSync](src/NoG/GitSync.hs) reconciles the
+   project histories and branch frames in the model.
+
+The original commit ID remains the origin across projections of a shared
+NoG change. For new Git revisions, the origin combines the stable project
+ID and Git object ID. Repeated syncs resolve those origins in the existing
+graph. The destination receives an independent writer ID and retains prior
+writer IDs in `.nog/git/sync-writers` so the original export remains usable.
+New project revisions record the base's surrounding files. Only that
+project's Git parents supply its ancestry. No synthetic sync commit is
+needed, including for a no-op sync.
 
 Phase 4 conversion now preserves executable modes, includes staged and
 unstaged working-tree edits, exports mixed project tips through synthetic

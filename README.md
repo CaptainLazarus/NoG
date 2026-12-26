@@ -4,7 +4,7 @@ NoG is a local version control system for nested projects. Commit changes
 across a hierarchy, pin a child to its own branch, or develop a subtree
 independently and bring it back.
 
-Current release: `0.1.4`.
+Current release: `0.2.0`.
 
 ## Try the CLI
 
@@ -195,10 +195,50 @@ nog -p Research/Parser export git Research -s -R -D 0 -o Parser-Git
 - `--root` (`-R`) adds the anchor itself. Combine it with `--depth 0` to
   export the anchor alone. An empty selection is an error.
 
-The top-level `nog-export.json` records project IDs, paths, selected branches
-and commit origins. Export fails before writing if a selected project or
-tracked file would occupy that path or need it as a directory. Files named
+The top-level `nog-export.json` records project IDs, paths, branch selections,
+pins, Git hashes, commit origins and parent mappings. Export fails before
+writing if a selected project or tracked file would occupy that path or
+need it as a directory. Files named
 `nog-export.json` inside child repositories are safe.
+
+### Bring Git changes back into NoG
+
+Start with a separate export made by NoG 0.2.0 or newer. Keep the original
+NoG workspace, the export manifest and each repository's `.git/nog-commits`
+file. Older exports lack the required mappings. Make a new export and
+transfer any independent work into it before syncing.
+
+```bash
+nog export git Research -s -R -a -o Research-Git
+# Work and commit in the exported Git repositories.
+nog sync git Research-Git --base Research --dry-run
+nog sync git Research-Git --base Research -o Research-Updated
+```
+
+Use a clean NoG base on a branch. Sync reads both inputs and publishes a
+verified copy in a fresh directory outside them. A dry run checks the
+manifest, histories and pending changes without creating files. For the next
+sync, use `--base Research-Updated` and a new destination. Commit pending
+changes in the copy first. Use full IDs from `nog log` to check out commits
+from earlier workspaces.
+
+- Sync keeps projects outside the export, including new local siblings.
+  Keep exported projects at their original mounts. A partial export updates
+  only its listed projects.
+- Each exported project's checked-out Git branch selects its branch in the
+  result. Existing pins survive, and differing child selections become pins.
+  Sync checks all local branches, including inactive ones. It adds new Git
+  branches, fast-forwards compatible heads and keeps newer NoG heads.
+  Deleting a Git branch leaves the corresponding NoG branch available.
+- Divergent branches stop the entire sync. The error identifies the project
+  and branch. Reconcile both histories before retrying. Sync never forces a
+  branch or creates an automatic merge.
+- Staged and unstaged changes appear as pending NoG changes using the final
+  working bytes of tracked paths. There is no separate index in NoG.
+  Untracked files stay in Git. If a pending edit conflicts with newer NoG
+  content, sync stops. Git commits retain their merge parents and executable
+  modes. Ordinary NoG status tracks bytes and project structure, so commit
+  mode-only changes in Git before syncing.
 
 ## Library and tests
 
@@ -267,13 +307,14 @@ stack exec -- python3 -B test/cli.py
 stack exec -- python3 -B test/git_conversion.py
 stack exec -- python3 -B test/git_export.py
 stack exec -- python3 -B test/git_import.py
+stack exec -- python3 -B test/git_sync.py
 bash test/completion.bash
 git diff --check
 ```
 
 The Haskell suite checks the model and durability properties. The Python
-scripts exercise the installed executable, filesystem lifecycle, Git import and
-export, ignore files, and conversion failure paths. The completion test checks
+scripts exercise the built executable, filesystem lifecycle, Git import,
+export, sync, ignore files, and conversion failure paths. The completion test checks
 the Bash command and option candidates without requiring a particular shell
 profile.
 
@@ -313,5 +354,5 @@ Conflicting histories return an error. Automatic merge is deferred.
 
 ## Later phases
 
-Reverse synchronization, configurable branch policies and links remain
+Standalone recovery, configurable branch policies and links remain
 future work.

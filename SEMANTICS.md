@@ -181,14 +181,41 @@ Repositories mirror anchor-relative mounts in a fresh destination. Only
 or checked-out tracked file that would occupy it or require it as a directory.
 Apply the same check to dry runs. The name remains usable below that level.
 
-The v1 manifest records the source workspace and anchor IDs, project IDs,
-paths, parents, active branches, projection workspace IDs and commit origins.
-Each repository's `.git/nog-commits` maps projected IDs to Git hashes. A shared
-NoG commit retains one origin across projections even when Git hashes differ.
+The v2 manifest records the workspace, root and anchor IDs, projection scope,
+project paths and parent IDs, active branches, explicit pins, projection
+workspace IDs, source refs and exported Git heads. Each commit entry links
+the project, source and projected commit IDs, origin, Git hash and ordered
+parent lists. Each repository's `.git/nog-commits` independently maps projected
+IDs to Git hashes. A shared NoG commit retains one origin across projections
+even when Git hashes differ.
 
-Future reverse synchronization requires explicit pins, source ref provenance,
-branch heads and parent mappings. It must reuse known origins, avoid duplicate
-commits and report divergent edits.
+## Reverse Git synchronization
+
+`nog sync git EXPORT --base WORKSPACE` requires a clean, selected base and
+v2 provenance from that workspace or a predecessor in its sync history.
+Validate the selected paths and parent relationships against the base before
+reading the corresponding repositories. Reject missing, ambiguous or
+inconsistent mappings. A legacy export requires a new separate export.
+
+1. Resolve known origins per project. Verify project-local contents and
+   ordered parents before reusing a node. Each new project and Git hash
+   pair creates one immutable revision, including for mode-only changes.
+   Preserve authors, author times, messages, merge parents and file modes.
+2. Compare each incoming local branch with the same NoG project and branch
+   using all project-local parents. Accept new heads and fast-forwards.
+   Keep a newer compatible local head. Retain NoG branches absent in Git.
+   Reject divergence on any branch with project and branch diagnostics.
+3. Select Git HEAD for each represented project. Preserve explicit base pins
+   and pin differing choices. Projects outside the export retain their
+   memberships, selected histories and files.
+4. Apply pending tracked additions, edits and deletions to the working
+   snapshot only. If newer local content differs from both the checked-out
+   Git revision and the pending value at that path, reject the update.
+5. Validate the result and assign an independent writer ID. Synchronizing
+   unchanged Git inputs against a clean previous result adds no graph nodes.
+   Dry runs write nothing. Publication requires a fresh destination outside
+   both inputs and a verified copy of the repository state, files and modes.
+   Both inputs remain unchanged on success and failure.
 
 Git submodules are a deliberate discovery boundary. A `160000` gitlink and its
 checked-out repository are skipped rather than flattened into ordinary files;
