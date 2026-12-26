@@ -34,6 +34,29 @@ def check_modes_and_cache(base):
     assert snapshot(source) == dirty
 
 
+def check_manifest_collisions(base):
+    source = base / "collision"
+    call(base, "nog", "init", "collision")
+    call(source, "nog", "init", "child")
+    for directory in [source, source / "child"]:
+        (directory / "nog-export.json").write_text("tracked data")
+        call(source, "nog", "add", str(directory / "nog-export.json"))
+    call(source, "nog", "commit", "-m", "track manifest names")
+    before = snapshot(source)
+    for selector in [[], ["-p", "collision/child"]]:
+        for args in [("-n",), ("-o", "conflict")]:
+            error = call(base, "nog", *selector, "export", "git", "collision",
+                         "-s", "-R", *args, ok=False)
+            assert "collision" in error and "nog-export.json" in error
+            assert not (base / "conflict").exists()
+    # The manifest occupies only the top level of a separate export.
+    call(base, "nog", "export", "git", "collision", "-s", "-o", "children")
+    assert (base / "children/child/nog-export.json").read_text() == "tracked data"
+    call(base, "nog", "export", "git", "collision", "-o", "single")
+    assert (base / "single/nog-export.json").read_text() == "tracked data"
+    assert snapshot(source) == before
+
+
 def run(base):
     src = base / "Git"
     seed_branches(src)
@@ -77,7 +100,11 @@ def run(base):
     assert len(call(base / "mono", "git", "show", "-s", "--format=%P").split()) == 3
 
     separate = base / "separate"
-    call(base, "nog", "export", "git", "combined", "-s", "-o", "separate")
+    preview = call(base, "nog", "export", "git", "combined", "-s", "-n")
+    output = call(base, "nog", "export", "git", "combined", "-s", "-o", "separate")
+    for report in [preview, output]:
+        assert "Omitted descendants beyond depth 1" in report
+        assert "  A/child" in report.splitlines() and "  lib/B" not in report.splitlines()
     assert (separate / "A/.git").is_dir()
     assert (separate / "lib/B/.git").is_dir()
     assert not (separate / "A/child/.git").exists()
@@ -95,6 +122,26 @@ def run(base):
     anchored_manifest = json.loads((anchored / "nog-export.json").read_text())
     assert anchored_manifest["anchor_project"] != manifest["anchor_project"]
     assert {entry["path"] for entry in anchored_manifest["projects"]} == {"child"}
+
+    before = snapshot(combined)
+    selector = ("nog", "-p", "combined/A", "export", "git", "combined")
+    assert "-p PATH" in call(base, *selector[:-1], "--help")
+    assert "--separate" in call(base, *selector, "-n", ok=False)
+    for invalid in ["outside", "combined/lib", "combined/A/test file"]:
+        call(base, "nog", "-p", invalid, "export", "git", "combined", "-s", "-R", "-n", ok=False)
+    report = call(base, *selector, "--separate", "--root", "--depth", "0", "-o", "selected")
+    assert "  child" in report.splitlines()
+    selected = base / "selected"
+    assert (selected / ".git").is_dir() and not (selected / "child").exists()
+    explicit = json.loads((selected / "nog-export.json").read_text())
+    assert explicit["anchor_project"] == anchored_manifest["anchor_project"]
+    assert [e["path"] for e in explicit["projects"]] == [""]
+    report = call(combined / "A", "nog", "-p", "..", "export", "git", "..",
+                  "-s", "--all", "-R", "-o", str(base / "complete"))
+    assert "Omitted" not in report
+    for path in ["", "A", "A/child", "lib/B"]:
+        assert (base / "complete" / path / ".git").is_dir()
+    assert snapshot(combined) == before
 
     rooted = base / "rooted"
     call(combined / "A", "nog", "export", "git", "..", "-s", "-R",
@@ -129,6 +176,7 @@ def run(base):
     assert not (base / "broken").exists()
     assert not list(base.glob(".nog-convert-*"))
     check_modes_and_cache(base)
+    check_manifest_collisions(base)
 
 
 if __name__ == "__main__":

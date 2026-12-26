@@ -1,23 +1,50 @@
 -- The pure boundary between Git objects and NoG. Git histories are independent
 -- until the integration frame. A historical frame has only its ancestor mounts.
-module NoG.Git (Revision(..), Source(..), assemble, ordered, parents) where
+module NoG.Git
+  ( Revision(..), Source(..), assemble, ordered, parents, separateScope, manifestPath ) where
 
 import Control.Monad (foldM)
 import Data.Graph (graphFromEdges, topSort)
-import Data.List (isPrefixOf, maximumBy)
+import Data.List (isPrefixOf, maximumBy, partition, sort)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
 import Data.Time (UTCTime)
 import NoG.CommitGraph (parentsOf)
 import NoG.Repository (newRepo, initProject, advance)
-import NoG.Snapshot (projectPaths)
+import NoG.Snapshot (localFiles, projectPaths)
 import NoG.Storage (validateRepo)
 import NoG.Types
-import System.FilePath (splitDirectories, joinPath)
+import System.FilePath (splitDirectories, joinPath, (</>))
 
 data Revision = Revision String [String] String UTCTime String (M.Map FilePath Content) (M.Map FilePath String)
 data Source = Source ProjectId FilePath Branch [(Branch,String)] [Revision]
+
+manifestPath :: FilePath
+manifestPath = "nog-export.json"
+
+-- Count project edges, even when a mount spans several directories. Sorted
+-- output paths ensure a parent repository is created before its children.
+separateScope :: ProjectId -> Maybe Int -> Bool -> Repo
+              -> Result ([(ProjectId,FilePath)], [FilePath])
+separateScope anchor limit includeRoot r = do
+  let snapshot = working r
+      ps = projects snapshot
+      children = M.fromListWith (++) [(q,[(p,name t)]) | (p,t) <- M.toList ps, Just q <- [parent t]]
+      descendants q path depth = concat
+        [ (mount,p,depth) : descendants p mount (depth+1)
+        | (p,label) <- M.findWithDefault [] q children, let mount = path </> label ]
+      within (_,_,n) = maybe True (n <=) limit
+      (included,omitted) = partition within (sort (descendants anchor "" 1))
+      selected = [(anchor,"") | includeRoot] ++ [(p,path) | (path,p,_) <- included]
+      rootFiles = if includeRoot then M.keys (localFiles snapshot anchor) else []
+      collides path = [manifestPath] `isPrefixOf` splitDirectories path
+  require (M.member anchor ps) "Unknown export anchor"
+  require (maybe True (>= 0) limit) "Invalid export depth"
+  require (not (null selected)) "No projects selected for separate export"
+  require (not (any collides (rootFiles ++ map snd selected)))
+          ("Export metadata collision at " ++ manifestPath)
+  pure (selected, [path | (path,_,_) <- omitted])
 
 parents :: Repo -> CommitId -> [CommitId]
 parents r k = unique (parentsOf (mergeParents r) k (graph r M.! k))

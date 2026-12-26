@@ -4,6 +4,7 @@
 module Main where
 
 import NoG
+import NoG.Git (separateScope)
 import Workspace (checkWorkspace)
 #ifdef TEST_FSYNC
 import Durability (checkDurability)
@@ -144,6 +145,19 @@ checkModel = do
   projected <- extractProject "project" "p" both
   check "project projection excludes descendants" (M.keys (projects (working projected)) == ["p"] &&
     M.null (files (working projected)))
+  check "separate depth counts project edges"
+    (separateScope "r" (Just 1) False both ==
+      Right ([("c","CubeSat"),("p","PwCC")], ["PwCC/Benchmarks","PwCC/Parser"]))
+  check "separate output creates ancestors first"
+    (separateScope "p" Nothing True both ==
+      Right ([("p",""),("b","Benchmarks"),("a","Parser")], []))
+  check "empty separate selection" (isLeft (separateScope "p" (Just 0) False both))
+  collision <- editFile "p" "nog-export.json/info" (Just "tracked") both >>= save "p"
+  check "manifest blocks a directory at the anchor only"
+    (isLeft (separateScope "p" Nothing True collision) &&
+     separateScope "r" Nothing True collision == separateScope "r" Nothing True both)
+  mountConflict <- renameProject "p" "nog-export.json/subproject" both >>= save "r"
+  check "manifest blocks a project mount" (isLeft (separateScope "r" Nothing False mountConflict))
   parser <- extractProject "parser" "a" both
   parserHistory <- history "a" parser
   check "projected tips preserve source mode lookup keys"

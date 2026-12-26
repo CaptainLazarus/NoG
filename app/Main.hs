@@ -7,7 +7,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Time (getCurrentTime)
 import Display
-import Git (discoverGit, convert)
+import Git (discoverGit, Conversion(..), convert)
 import NoG
 import NoG.Workspace
 import Paths
@@ -26,7 +26,7 @@ usage = unlines
   , "  nog discover DIR             Find Git worktrees recursively"
   , "  nog import git DIR [-r] (-n | -o NEW_DIR)"
   , "  nog export git DIR (-n | -o NEW_DIR)"
-  , "    add -s [-D N | -a] [-R] for one Git repo per project"
+  , "    add -s [-D N | -a] [-R] for one Git repo per project (supports -p PATH)"
   , "  nog init [DIR]               Create a workspace or nested project"
   , "  nog add [-q | --quiet] PATH... Track files or directories recursively"
   , "  nog status                   Summarize each project (-d/--details or -P/--porcelain)"
@@ -99,14 +99,17 @@ exportHelp :: String
 exportHelp = unlines
   [ "Usage: nog export git DIR [-s | --separate] [-D N | -a | --all] [-R | --root]"
   , "       (-n | --dry-run | -o NEW_DIR | --output NEW_DIR)"
+  , "       nog -p PATH export git DIR --separate [OPTIONS]"
   , "Export a clean NoG workspace as one Git repository."
   , "  -s, --separate    create one Git repository per selected project"
-  , "  -D, --depth N     with --separate, include descendant levels (default 1)"
+  , "  -D, --depth N     include N project levels below the anchor (default 1)"
   , "  -a, --all         with --separate, include all descendants"
   , "  -R, --root        with --separate, include the anchor project itself"
   , "  -n, --dry-run     validate without creating output"
   , "  -o, --output DIR  publish into a fresh destination directory"
-  , "The separate-export anchor is the project containing the invocation directory."
+  , "The anchor defaults to the current project, or the root outside DIR."
+  , "Use -p before export to select a project in DIR relative to the current directory."
+  , "Finite depths list omitted descendants. Use --root --depth 0 for the anchor alone."
   ]
 
 main :: IO ()
@@ -134,8 +137,11 @@ dispatch [command,"git","--help"] | command `elem` ["import","export"] =
 dispatch [command,"git","-h"] | command `elem` ["import","export"] =
   putStr (commandUsage command)
 dispatch ["discover",dir] = discoverGit dir
-dispatch ("import":"git":dir:opts) = convert True dir opts
-dispatch ("export":"git":dir:opts) = convert False dir opts
+dispatch ("import":"git":dir:opts) = convert Import dir opts
+dispatch ("export":"git":dir:opts) = convert (Export Nothing) dir opts
+dispatch ("-p":_:"export":args) | args `elem` [["--help"],["-h"],["git","--help"],["git","-h"]] =
+  putStr exportHelp
+dispatch ("-p":path:"export":"git":dir:opts) = convert (Export (Just path)) dir opts
 dispatch ["init"] = initialize "."
 dispatch ["init",path] = initialize path
 dispatch ("-p":path:args) = workspaceCommand (Just path) args

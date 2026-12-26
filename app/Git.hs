@@ -1,4 +1,4 @@
-module Git (discoverGit, convert) where
+module Git (discoverGit, Conversion(..), convert) where
 
 import Control.Monad (foldM, forM_, forM, unless, when, void)
 import qualified Data.ByteString.Char8 as B
@@ -12,7 +12,7 @@ import NoG hiding (name)
 import NoG.Git
 import NoG.Workspace (atomicWrite, inspectWorkspace, publishCopy)
 import NoG.Storage (encodeRepo)
-import Paths (absolute, fresh, owner)
+import Paths (absolute, fresh, owner, project, relative)
 import System.Directory
 import System.Exit (ExitCode(..))
 import System.FilePath
@@ -24,10 +24,13 @@ import Git.Process (command, git, decode, encode, line)
 import Git.Read (findRepos, localRefs, discoverGit, trackedPaths, treeEntries, readTree, readSource)
 import Timing (timed)
 
-convert :: Bool -> FilePath -> [String] -> IO ()
-convert importing path args = do
+data Conversion = Import | Export (Maybe FilePath) deriving Eq
+
+convert :: Conversion -> FilePath -> [String] -> IO ()
+convert conversion path args = do
   src <- absolute path
-  let parse dry recursive output separate depth includeRoot includeAll [] =
+  let importing = conversion == Import
+      parse dry recursive output separate depth includeRoot includeAll [] =
         pure (dry,recursive,output,separate,depth,includeRoot,includeAll)
       parse False rec out sep dep root' all' (arg:xs)
         | arg `elem` ["--dry-run", "-n"] = parse True rec out sep dep root' all' xs
@@ -48,7 +51,9 @@ convert importing path args = do
         | not importing && arg `elem` ["--all", "-a"] = parse dry rec out sep dep root' True xs
       parse _ _ _ _ _ _ _ _ = fail "Expected --dry-run or --output NEW_DIRECTORY"
   (dry,recursive,output,separate,depth,includeRoot,includeAll) <- parse False False Nothing False Nothing False False args
-  when (separate && importing) (fail "--separate is only supported for Git export")
+  case conversion of
+    Export (Just _) | not separate -> fail "-p requires --separate for Git export"
+    _ -> pure ()
   when (includeAll && not separate) (fail "--all requires --separate")
   when (includeRoot && not separate) (fail "--root requires --separate")
   when (depth /= Nothing && not separate) (fail "--depth requires --separate")
@@ -64,43 +69,48 @@ convert importing path args = do
   let finish action = case dest of
         Just out | not dry -> publishCopy out action >> putStrLn ("Created " ++ out)
         _ -> putStrLn "Dry run complete. No files written."
-  if importing then do
-    dirs <- timed "discover" (findRepos recursive src)
-    when (null dirs) (fail "No Git repositories found. Try --recursive on a parent directory.")
-    out <- case dest of
-      Just path' | not dry -> do
-        prepareImportCopy src dirs path'
-        putStrLn ("Copied tracked files to " ++ path' ++ ". Loading Git history...")
-        pure path'
-      _ -> pure ""
-    ns <- fresh
-    top <- fresh
-    now <- getCurrentTime
-    putStrLn "Loading Git history..."
-    inputs <- timed "read Git histories" (mapM (readSource src top) dirs)
-    let sources = map fst inputs
-        edits = [(p,f,v) | (Source p _ _ _ _,changes) <- inputs, (f,v) <- changes]
-        applyEdits initial = foldM (\acc (p,f,v) -> editFile p f v acc) initial edits
-    r <- timed "assemble NoG history" (either fail pure (assemble ns top (takeFileName src) now sources))
-    pending <- either fail pure (applyEdits r)
-    putStrLn "History loaded. Assembling the NoG workspace..."
-    putStrLn ("Importing history and tracked files from " ++ show (length dirs) ++ " Git repositories. Untracked and ignored files stay in the source.")
-    if dry then putStrLn "Dry run complete. No files written."
-    else do
-      importCopy pending (zip dirs sources) out
-      putStrLn "Verifying imported workspace files..."
-      checked <- timed "verify imported workspace" (refreshImported out pending)
-      putStrLn "Finalizing workspace metadata..."
-      atomicWrite (out </> ".nog/state") (encodeRepo checked)
-      removeFile (out </> ".nog-importing")
-      putStrLn ("Created " ++ out)
-  else do
-    r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
-    if separate
-      then exportSeparate src r (fromMaybe 1 depth) includeRoot includeAll finish
+  case conversion of
+    Import -> do
+      dirs <- timed "discover" (findRepos recursive src)
+      when (null dirs) (fail "No Git repositories found. Try --recursive on a parent directory.")
+      out <- case dest of
+        Just path' | not dry -> do
+          prepareImportCopy src dirs path'
+          putStrLn ("Copied tracked files to " ++ path' ++ ". Loading Git history...")
+          pure path'
+        _ -> pure ""
+      ns <- fresh
+      top <- fresh
+      now <- getCurrentTime
+      putStrLn "Loading Git history..."
+      inputs <- timed "read Git histories" (mapM (readSource src top) dirs)
+      let sources = map fst inputs
+          edits = [(p,f,v) | (Source p _ _ _ _,changes) <- inputs, (f,v) <- changes]
+          applyEdits initial = foldM (\acc (p,f,v) -> editFile p f v acc) initial edits
+      r <- timed "assemble NoG history" (either fail pure (assemble ns top (takeFileName src) now sources))
+      pending <- either fail pure (applyEdits r)
+      putStrLn "History loaded. Assembling the NoG workspace..."
+      putStrLn ("Importing history and tracked files from " ++ show (length dirs) ++ " Git repositories. Untracked and ignored files stay in the source.")
+      if dry then putStrLn "Dry run complete. No files written."
       else do
-        modes <- readExportModes src r
-        timed "export Git repository" (exportGit modes r finish)
+        importCopy pending (zip dirs sources) out
+        putStrLn "Verifying imported workspace files..."
+        checked <- timed "verify imported workspace" (refreshImported out pending)
+        putStrLn "Finalizing workspace metadata..."
+        atomicWrite (out </> ".nog/state") (encodeRepo checked)
+        removeFile (out </> ".nog-importing")
+        putStrLn ("Created " ++ out)
+    Export selector -> do
+      r <- timed "inspect NoG workspace" (inspectWorkspace src >>= either fail pure)
+      if separate
+        then do
+          anchor <- case selector of
+            Just target -> relative src target >>= project r
+            Nothing -> anchorProject src r <$> getCurrentDirectory
+          exportSeparate src r anchor (fromMaybe 1 depth) includeRoot includeAll finish
+        else do
+          modes <- readExportModes src r
+          timed "export Git repository" (exportGit modes r finish)
 
 importCopy :: Repo -> [(FilePath,Source)] -> FilePath -> IO ()
 importCopy r inputs out = do
@@ -267,55 +277,36 @@ exportGit modes r finish = do
 
 -- Export each selected project as its own Git repository. The projections
 -- retain NoG project IDs and origin IDs; only the Git object IDs are new.
-exportSeparate :: FilePath -> Repo -> Int -> Bool -> Bool
+exportSeparate :: FilePath -> Repo -> ProjectId -> Int -> Bool -> Bool
                -> ((FilePath -> IO ()) -> IO ()) -> IO ()
-exportSeparate src source depth includeRoot includeAll finish = do
+exportSeparate src source anchor depth includeRoot includeAll finish = do
   unless (working source == tree (base source) && not (detached source))
     (fail "Select a branch and commit pending changes before export")
-  cwd <- getCurrentDirectory
-  let anchor = anchorProject src cwd source
-      distances = descendantDistances source anchor
-      selected = [p | (p,n) <- M.toList distances
-                    , (p == anchor && includeRoot) || (p /= anchor && (includeAll || n <= depth))]
-  when (null selected) (fail "No projects selected for separate export")
+  let limit = if includeAll then Nothing else Just depth
+  (selected,omitted) <- either fail pure (separateScope anchor limit includeRoot source)
+  unless (null omitted) $ do
+    putStrLn ("Omitted descendants beyond depth " ++ show depth ++ " (use --all to include them):")
+    mapM_ (putStrLn . ("  " ++)) omitted
   modes <- readExportModes src source
-  projections <- forM selected $ \p -> do
+  projections <- forM selected $ \(p,mount) -> do
     ns <- fresh
     projected <- either fail pure (extractProject ns p source)
-    let mount = projectPaths (working source) M.! p
-        anchorMount = projectPaths (working source) M.! anchor
-        relativeMount = if null anchorMount then mount else makeRelative anchorMount mount
-        output = if p == anchor then "" else relativeMount
-    pure (p,output,projected)
+    pure (p,mount,projected)
   putStrLn ("Exporting " ++ show (length projections) ++ " separate Git repositories from " ++ anchor)
   finish $ \out -> do
-    let hasRoot = any (null . snd3) projections
-    unless hasRoot (createDirectory out)
-    forM_ (filter (null . snd3) projections ++ filter (not . null . snd3) projections) $ \(_,relativeMount,projected) -> do
-      let target = if null relativeMount then out else out </> relativeMount
-      unless (null relativeMount) (createDirectoryIfMissing True (takeDirectory target))
+    unless includeRoot (createDirectory out)
+    forM_ projections $ \(_,mount,projected) -> do
+      let target = out </> mount
+      unless (null mount) (createDirectoryIfMissing True (takeDirectory target))
       timed ("export Git project " ++ root projected) (exportGit modes projected (\write -> write target))
-    writeFile (out </> "nog-export.json") (manifest source anchor depth includeRoot includeAll projections)
-  where
-    snd3 (_,x,_) = x
+    writeFile (out </> manifestPath) (manifest source anchor depth includeRoot includeAll projections)
 
-anchorProject :: FilePath -> FilePath -> Repo -> ProjectId
-anchorProject src cwd r =
-  let rel = makeRelative src cwd
-  in if isAbsolute rel || rel == ".." || any (== "..") (splitDirectories rel)
+anchorProject :: FilePath -> Repo -> FilePath -> ProjectId
+anchorProject src r current =
+  let rel = makeRelative src current
+  in if isAbsolute rel || any (== "..") (splitDirectories rel)
        then root r
        else fst (owner r (if rel == "." then "" else rel))
-
-descendantDistances :: Repo -> ProjectId -> M.Map ProjectId Int
-descendantDistances r anchor =
-  let ps = projects (working r)
-      children = M.fromListWith (++) [(q,[p]) | (p,pr) <- M.toList ps, Just q <- [parent pr]]
-      visit seen [] = seen
-      visit seen ((p,n):rest)
-        | M.member p seen = visit seen rest
-        | otherwise = visit (M.insert p n seen)
-            (rest ++ [(q,n + 1) | q <- M.findWithDefault [] p children])
-  in visit M.empty [(anchor,0)]
 
 manifest :: Repo -> ProjectId -> Int -> Bool -> Bool
          -> [(ProjectId,FilePath,Repo)] -> String

@@ -46,5 +46,12 @@ contains -P "${result[@]}"
 
 mapfile -t result < <(complete_for nog -p . '')
 contains init "${result[@]}"
+contains export "${result[@]}"
+mapfile -t result < <(complete_for nog -p . export '')
+contains git "${result[@]}"
+mapfile -t result < <(complete_for nog -p . export git . '')
+contains --separate "${result[@]}"
+contains --root "${result[@]}"
+contains --depth "${result[@]}"
 
 echo 'Bash completion tests passed.'
