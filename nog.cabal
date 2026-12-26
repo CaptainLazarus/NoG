@@ -25,7 +25,7 @@ library
     NoG.Workspace.Durability
     NoG.Workspace.FileIO
     NoG.Workspace.Transaction
-  exposed-modules: NoG, NoG.Storage, NoG.Workspace, NoG.Git
+  exposed-modules: NoG, NoG.Storage, NoG.Workspace, NoG.Git, NoG.GitSync
 
 test-suite model
   import: defaults

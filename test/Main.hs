@@ -4,7 +4,8 @@
 module Main where
 
 import NoG
-import NoG.Git (separateScope)
+import NoG.Git (separateScope, Source(..), Revision(..))
+import NoG.GitSync (Update(..), syncGit, projectParents)
 import Workspace (checkWorkspace)
 #ifdef TEST_FSYNC
 import Durability (checkDurability)
@@ -94,6 +95,7 @@ oldState header r = LC.pack header <> runPut (let
 checkModel :: Result ()
 checkModel = do
   r <- fixture
+  checkSync r
   let check = flip require
       rejects repo = isLeft (decodeRepo (encodeRepo repo))
   check "unknown pin" (rejects r { selections = M.insert "ghost" "dev" (selections r) })
@@ -179,6 +181,37 @@ checkModel = do
   promoted <- editFile "r" "src/main" (Just "text") r
   promoted' <- initProject "r" "src" "src" promoted
   check "promotion" (filesystem (working promoted') == filesystem (working promoted))
+
+checkSync :: Repo -> Result ()
+checkSync r = do
+  let rev h ps value = Revision h ps "Ada" now h (M.singleton "code" value) M.empty
+      original = ("local",1)
+      first = rev "initial" [] "initial"
+      incoming = [first,rev "left" ["initial"] "left",rev "right" ["initial"] "right",
+                  rev "merge" ["left","right"] "merged"]
+      update p h nodes edits = Update (Source p p "main" [("main",h)] nodes)
+                                (M.singleton "initial" original) edits
+      inputs = [update "a" "merge" incoming [],update "c" "initial" [first] []]
+  (next,index) <- syncGit "writer" inputs r
+  require (workspace next == "writer" && serial next == 3 && M.size (graph next) == 4 &&
+           index M.! ("a","initial") == original && index M.! ("c","initial") == original)
+          "sync duplicated a shared origin"
+  require (projectParents next "a" ("writer",3) == [("writer",1),("writer",2)] &&
+           localFiles (working next) "c" == localFiles (working r) "c")
+          "sync changed a sibling or dropped a merge parent"
+  (repeated,_) <- syncGit "repeated" inputs next
+  require (serial repeated == 0 && graph repeated == graph next && base repeated == base next &&
+           branches repeated == branches next && decodeRepo (encodeRepo repeated) == Right repeated)
+          "sync is not idempotent"
+  (ahead,_) <- syncGit "ahead" [update "a" "initial" [first] []] next
+  require (base ahead == base next) "sync rewound newer local head"
+  local <- put "a" "local" r >>= save "a"
+  require (isLeft (syncGit "bad" inputs local)) "sync accepted divergence"
+  require (isLeft (syncGit "bad" [update "a" "initial" [rev "initial" [] "fake"] []] r))
+          "sync accepted conflicting provenance"
+  (pending,_) <- syncGit "pending" [update "a" "initial" [first] [("code",Nothing)]] r
+  require (base pending == base r && M.null (localFiles (working pending) "a") &&
+           isLeft (syncGit "dirty" inputs pending)) "sync mishandled pending changes"
 
 propertyRun :: (Repo -> Result ()) -> Property
 propertyRun test = case fixture >>= test of
