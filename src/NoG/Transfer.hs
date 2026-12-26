@@ -1,11 +1,11 @@
 module NoG.Transfer
-  ( extract, extractProject, detach, attach ) where
+  ( extract, extractProject, detach, attach, extractWithPins, detachWithPins, attachWithPins ) where
 
 import Control.Monad (foldM)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Time (UTCTime)
-import NoG.Branch (active, clean)
+import NoG.Branch (active, clean, inheritAll)
 import NoG.CommitGraph (lineage)
 import NoG.Repository (advance)
 import NoG.Snapshot
@@ -13,7 +13,12 @@ import NoG.Types
 
 -- Extract the current membership, projecting shared commits once per workspace.
 extract :: String -> ProjectId -> Repo -> Result Repo
-extract ns p r = extractWith ns p (subtree (working r) p) r
+extract ns p r = extractWithPins (pinMode (config r)) ns p r
+
+extractWithPins :: PinMode -> String -> ProjectId -> Repo -> Result Repo
+extractWithPins mode ns p r = do
+  child <- extractWith ns p (subtree (working r) p) r
+  if mode == Inherit then inheritAll (active child p) child else pure child
 
 -- Project only the selected project, leaving descendant projects for their
 -- own repositories during separate Git export.
@@ -48,7 +53,7 @@ extractWith ns p ids r = do
   validate p (tree frame)
   mapM_ (validate p . tree . recorded) nodes
   pure (Repo p ns (M.size nodes) (tree frame) frame nodes (M.insert (p,b) frame heads)
-               (M.insert p b (M.restrictKeys (selections r) ids)) False extra Nothing)
+               (M.insert p b (M.restrictKeys (selections r) ids)) False extra defaultConfig Nothing)
   where s = working r
 
 -- Record a structural change even if the owner's own file contents are identical.
@@ -56,11 +61,17 @@ structure :: ProjectId -> String -> UTCTime -> String -> Frame -> Repo -> Result
 structure owner who time msg f r = do
   require (not (detached r)) "Select a branch first"
   let pins = M.restrictKeys (selections r) (M.keysSet (projects (tree f)))
-  advance (S.singleton owner) f who time msg r { working = tree f, selections = pins }
+      settings = config r
+      saved = M.restrictKeys (priorPins settings) (M.keysSet pins)
+  advance (S.singleton owner) f who time msg r
+    { working = tree f, selections = pins, config = settings { priorPins = saved } }
 
 detach :: String -> ProjectId -> String -> UTCTime -> Repo -> Result (Repo, Repo)
-detach ns p who time r = do
-  child <- extract ns p r
+detach ns p who time r = detachWithPins (pinMode (config r)) ns p who time r
+
+detachWithPins :: PinMode -> String -> ProjectId -> String -> UTCTime -> Repo -> Result (Repo, Repo)
+detachWithPins mode ns p who time r = do
+  child <- extractWithPins mode ns p r
   t <- lookupE p (projects (working r))
   owner <- maybe (Left "Cannot detach root") Right (parent t)
   let ids = subtree (working r) p
@@ -69,10 +80,14 @@ detach ns p who time r = do
   pure (remaining,child)
 
 attach :: ProjectId -> Repo -> String -> UTCTime -> Repo -> Result Repo
-attach owner child who time r = do
-  clean child
+attach owner child who time r = attachWithPins (pinMode (config r)) owner child who time r
+
+attachWithPins :: PinMode -> ProjectId -> Repo -> String -> UTCTime -> Repo -> Result Repo
+attachWithPins mode owner source who time r = do
+  clean source
   clean r
   _ <- lookupE owner (projects (working r))
+  child <- if mode == Inherit then inheritAll (active r owner) source else pure source
   require (workspace child /= workspace r) "Workspace collision"
   let p = root child
       ids = M.keysSet (projects (working child))
@@ -110,10 +125,14 @@ attach owner child who time r = do
       extra = M.union (mergeParents r) (M.map (\(q,ks) -> (q,map (resolve q) ks))
                  (M.restrictKeys (mergeParents child) (M.keysSet imported)))
   heads <- foldM (mergeHead extra nodes) (branches r) (M.toList incoming)
-  let childPins = if active child p == active r owner
-                  then M.delete p (selections child) else selections child
+  let childPins = case mode of
+        Preserve -> M.insert p (active child p) (selections child)
+        Inherit -> M.empty
+        Auto | active child p == active r owner -> M.delete p (selections child)
+             | otherwise -> selections child
+      retained = if mode == Auto then selections r else M.withoutKeys (selections r) existing
       joined = r { graph = nodes, mergeParents = extra, branches = heads
-                 , selections = M.union childPins (selections r) }
+                 , selections = M.union childPins retained }
   structure owner who time ("Attach " ++ p) frame joined
 
 -- A branch can advance through any descendant without moving the owner's

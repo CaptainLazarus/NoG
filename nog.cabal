@@ -19,6 +19,7 @@ library
     NoG.CommitGraph
     NoG.Snapshot
     NoG.Branch
+    NoG.Config
     NoG.Repository
     NoG.Transfer
     NoG.Workspace.Conversion

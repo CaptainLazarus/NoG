@@ -93,10 +93,64 @@ oldState header r = LC.pack header <> runPut (let
     Binary.put (g, bs, pins, detachedFlag)
     if header == "NoG-v2\n" then Binary.put merges else pure ())
 
+checkPolicies :: Repo -> Result ()
+checkPolicies r = do
+  let check = flip require
+      value repo = M.lookup "code" (localFiles (working repo) "a")
+      reopen = decodeRepo . encodeRepo
+  stable <- switch "a" "stable" r >>= put "a" "stable" >>= save "a" >>= inherit "a"
+  settings <- setPolicy "shipping" "a" "stable" stable >>= setPolicy "testing" "a" "main"
+  missing <- setPolicy "shipping" "b" "shipping" settings
+  check "switch manufactured a missing policy target" (isLeft (branch "r" "shipping" missing))
+  check "policy targeted the root" (isLeft (setPolicy "shipping" "r" "main" settings))
+  moved <- renameProject "a" "Reader" settings >>= moveProject "a" "c" >>= save "r"
+  selected <- branch "r" "shipping" moved >>= reopen
+  check "policy lost moved identity" (projectPaths (working selected) M.! "a" == "CubeSat/Reader"
+    && value selected == Just "stable")
+  check "policy allowed manual override" (isLeft (inherit "a" selected) &&
+    isLeft (switch "a" "other" selected))
+  restored <- unsetPolicy "shipping" Nothing selected >>= reopen >>= switch "r" "main"
+  check "lost inheritance after removing active policy" (selections restored == selections moved &&
+    working restored == working moved)
+  pinned <- switch "a" "private" settings >>= put "a" "private" >>= save "a" >>= switch "c" "other"
+  release <- switch "r" "shipping" pinned >>= reopen
+  check "unrelated pin changed" (active release "c" == "other" && value release == Just "stable")
+  testing <- switch "r" "testing" release >>= reopen
+  check "second policy did not override first" (value testing == Just "initial")
+  back <- switch "r" "main" testing
+  check "lost original pins" (selections back == selections pinned && working back == working pinned)
+  nested <- switch "p" "dev" settings >>= inherit "p" >>= setPolicy "shipping" "p" "dev"
+            >>= switch "r" "shipping" >>= reopen
+  check "nested policy order" (active nested "p" == "dev" && active nested "a" == "stable")
+  unpinned <- switch "r" "main" nested
+  check "nested restoration" (selections unpinned == selections r && working unpinned == working r)
+  configured <- setPinMode Inherit pinned >>= reopen
+  copy <- extract "copy" "p" configured >>= reopen
+  check "inherit only changed pin labels" (value copy == Just "initial" &&
+    selections copy == M.singleton "p" "main")
+  reselected <- switch "p" "away" copy >>= switch "p" "main"
+  check "inherit retained a mixed branch frame" (working reselected == working copy)
+  check "copied workspace settings" (config copy == config r)
+  (parentRepo,child) <- detachWithPins Preserve "standalone" "p" "Tester" now configured
+  check "preserve dropped nested pin" (active child "a" == "private" && value child == Just "private")
+  forced <- attachWithPins Preserve "r" child "Tester" now parentRepo >>= reopen
+  check "preserve lost equal root pin" (M.lookup "p" (selections forced) == Just "main")
+  inherited <- attach "r" child "Tester" now parentRepo >>= reopen
+  check "configured attach ignored inheritance" (value inherited == Just "initial" &&
+    selections inherited == selections parentRepo)
+  automatic <- attachWithPins Auto "r" child "Tester" now parentRepo >>= reopen
+  check "auto did not override configuration" (selections automatic == selections pinned)
+  alternate <- switch "p" "away" copy >>= put "a" "away" >>= save "p"
+  joined <- attachWithPins Inherit "r" alternate "Tester" now parentRepo >>= reopen
+  check "inheriting root selected wrong bytes" (value joined == Just "initial")
+  away <- switch "p" "away" joined
+  check "inherit discarded other branches" (value away == Just "away")
+
 checkModel :: Result ()
 checkModel = do
   r <- fixture
   checkSync r
+  checkPolicies r
   let check = flip require
       rejects repo = isLeft (decodeRepo (encodeRepo repo))
   check "unknown pin" (rejects r { selections = M.insert "ghost" "dev" (selections r) })

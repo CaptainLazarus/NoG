@@ -16,7 +16,7 @@ newRepo :: String -> ProjectId -> String -> Result Repo
 newRepo ns p label = do
   require (not (null ns)) "Empty workspace identifier"
   let r = Repo p ns 0 (Snapshot (M.singleton p (Project Nothing label)) M.empty)
-            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False M.empty Nothing
+            (Frame empty M.empty) M.empty M.empty (M.singleton p "main") False M.empty defaultConfig Nothing
   checked r
 
 checked :: Repo -> Result Repo
@@ -91,4 +91,5 @@ checkout :: CommitId -> Repo -> Result Repo
 checkout c r = do
   clean r
   frame <- recorded <$> lookupE c (graph r)
-  checked r { working = tree frame, base = frame, detached = True, selections = M.empty }
+  checked r { working = tree frame, base = frame, detached = True, selections = M.empty
+            , config = (config r) { priorPins = M.empty } }

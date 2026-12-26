@@ -22,6 +22,22 @@ type CommitGraph = Map CommitId Commit
 type MergeParents = Map CommitId (ProjectId, [CommitId])
 type BranchHeads = Map (ProjectId, Branch) Frame
 
+data PinMode = Auto | Preserve | Inherit deriving (Eq, Show, Generic)
+
+-- Workspace-local settings and the reversible overrides for the current
+-- root branch travel through the same journal as branch selections.
+data Config = Config
+  { policies :: Map Branch (Map ProjectId Branch)
+  , pinMode :: PinMode
+  , priorPins :: Map ProjectId (Maybe Branch)
+  } deriving (Eq, Show, Generic)
+
+defaultConfig :: Config
+defaultConfig = Config M.empty Auto M.empty
+
+instance Binary PinMode
+instance Binary Config
+
 data Scope = Inherited | All deriving (Eq, Show, Generic)
 
 data Project = Project { parent :: Maybe ProjectId, name :: String }
@@ -48,14 +64,14 @@ data Repo = Repo
   , branches :: BranchHeads
   , selections :: Map ProjectId Branch, detached :: Bool
   , mergeParents :: MergeParents
-  , updateSource :: Maybe Int
+  , config :: Config, updateSource :: Maybe Int
   } deriving (Show, Generic)
 
 -- A transient callback marker is not part of repository identity.
 instance Eq Repo where
   a == b = root a == root b && workspace a == workspace b && serial a == serial b
         && working a == working b && base a == base b && graph a == graph b
-        && mergeParents a == mergeParents b
+        && mergeParents a == mergeParents b && config a == config b
         && branches a == branches b && selections a == selections b && detached a == detached b
 
 instance Binary Project
@@ -72,14 +88,15 @@ getV1 :: Get Repo
 getV1 = do
   (p,ns,n,s,f) <- get
   (g,bs,pins,d) <- get
-  pure (Repo p ns n s f g bs pins d M.empty Nothing)
+  pure (Repo p ns n s f g bs pins d M.empty defaultConfig Nothing)
 
 instance Binary Repo where
-  put r = putV1 r >> put (mergeParents r)
+  put r = putV1 r >> put (mergeParents r) >> put (config r)
   get = do
     r <- getV1
     extra <- get
-    pure r { mergeParents = extra }
+    settings <- get
+    pure r { mergeParents = extra, config = settings }
 
 instance Binary Commit where
   put c = put (origin c, previous c, changed c, recorded c, author c,

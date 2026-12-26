@@ -5,12 +5,13 @@ import Control.Monad (unless, forM_)
 import Data.Binary (Binary, get, put)
 import Data.Binary.Get (Get, runGetOrFail)
 import Data.Binary.Put (runPut)
-import NoG.Types (ProjectTree, MergeParents, Snapshot(..), Frame(..), Commit(..), Repo(..))
+import NoG.Types (defaultConfig, ProjectTree, MergeParents, Snapshot(..), Frame(..), Commit(..), Repo(..))
 import qualified Data.ByteString.Lazy as L
 import qualified Data.ByteString.Lazy.Char8 as C
 import qualified Data.ByteString as B
 import NoG.CommitGraph (validateGraph, validateRefs)
 import NoG.Branch (validateSelections)
+import NoG.Config (validateConfig)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import NoG
@@ -20,10 +21,11 @@ import Text.Read (readMaybe)
 import Data.Time (UTCTime)
 import Data.Char (ord)
 
-v1, v2, v3 :: L.ByteString
+v1, v2, v3, v4 :: L.ByteString
 v1 = C.pack "NoG-v1\n"
 v2 = C.pack "NoG-v2\n"
 v3 = C.pack "NoG-v3\n"
+v4 = C.pack "NoG-v4\n"
 
 -- The in-memory model stays content-addressable at the storage boundary. A
 -- snapshot records an integer into one repository-wide content table instead
@@ -90,7 +92,7 @@ restoreLegacyRepo (LegacyRepo p ns n w b gs bs pins d merges source) = do
   graph' <- M.traverseWithKey restoreCommit gs
   let branches' = M.map restoreLegacyFrame bs
   pure (Repo p ns n (restoreLegacySnapshot w) (restoreLegacyFrame b)
-        graph' branches' pins d merges source)
+        graph' branches' pins d merges defaultConfig source)
   where
     restoreCommit _ (LegacyCommit o prev ids frame a t m) = do
       stamp <- maybe (Left "Invalid timestamp") Right (readMaybe t :: Maybe UTCTime)
@@ -142,26 +144,36 @@ restoreRepo contents (StoredRepo p ns n w b gs bs pins d merges source) = do
               recorded' <- restoreFrame contents frame
               pure (Commit o prev ids recorded' a stamp m)) gs
   branches' <- M.traverseWithKey (\_ frame -> restoreFrame contents frame) bs
-  pure (Repo p ns n working' base' graph' branches' pins d merges source)
+  pure (Repo p ns n working' base' graph' branches' pins d merges defaultConfig source)
 
 encodeRepo :: Repo -> L.ByteString
 encodeRepo r =
   let (contents, stored) = storedRepo r
-  in v3 <> runPut (put contents >> put stored)
+      body = put contents >> put stored
+  in if config r == defaultConfig
+       then v3 <> runPut body
+       else v4 <> runPut (body >> put (config r))
 
 decodeRepo :: L.ByteString -> Result Repo
 decodeRepo bytes = do
   let (header,body) = L.splitAt (L.length v1) bytes
-  unless (header == v1 || header == v2 || header == v3) (Left "Unknown NoG storage format")
-  case if header == v3
-       then case runGetOrFail get body of
-              Right (rest,_,(contents,stored)) | L.null rest -> restoreRepo contents stored
-              _ -> Left "Malformed or incomplete NoG state"
-       else case runGetOrFail (if header == v1 then getLegacyV1 else getLegacyV2) body of
-              Right (rest,_,r) | L.null rest -> restoreLegacyRepo r
-              _ -> Left "Malformed or incomplete NoG state"
-    of Right r -> validateRepo r >> pure r
-       Left err -> Left err
+      decodeWith parser = case runGetOrFail parser body of
+        Right (rest,_,value) | L.null rest -> Right value
+        _ -> Left "Malformed or incomplete NoG state"
+      compact = do
+        contents <- get
+        stored <- get
+        settings <- if header == v4 then get else pure defaultConfig
+        pure (contents,stored,settings)
+  r <- if header `elem` [v3,v4] then do
+         (contents,stored,settings) <- decodeWith compact
+         repo <- restoreRepo contents stored
+         pure repo { config = settings }
+       else do
+         unless (header `elem` [v1,v2]) (Left "Unknown NoG storage format")
+         decodeWith (if header == v1 then getLegacyV1 else getLegacyV2) >>= restoreLegacyRepo
+  validateRepo r
+  pure r
 
 validateRepo :: Repo -> Result ()
 validateRepo r = do
@@ -179,6 +191,7 @@ validateRepo r = do
         check (M.keysSet (tips f) `S.isSubsetOf` M.keysSet (projects (tree f))) "Dangling project"
   snapshot (working r)
   validateSelections r
+  validateConfig r
   validateGraph (mergeParents r) nodes
   check (not (null (workspace r)) && serial r >= 0 && serial r < maxBound) "Invalid workspace"
   if M.null nodes then check (M.null (projects (tree (base r))) && M.null (files (tree (base r)))
