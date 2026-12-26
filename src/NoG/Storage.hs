@@ -2,6 +2,7 @@
 module NoG.Storage (encodeRepo, decodeRepo, validateRepo) where
 
 import Control.Monad (unless, forM_)
+import Data.Array (Array, (!), bounds, inRange, listArray)
 import Data.Binary (Binary, get, put)
 import Data.Binary.Get (Get, runGetOrFail)
 import Data.Binary.Put (runPut)
@@ -122,21 +123,23 @@ storedRepo r =
              (selections r) (detached r) (mergeParents r) (updateSource r)
   in (contents, sr)
 
-restoreSnapshot :: [Content] -> StoredSnapshot -> Result Snapshot
-restoreSnapshot contents (StoredSnapshot ps fs) = do
-  values <- M.traverseWithKey (\_ i -> maybe (Left "Invalid content reference") Right (atMay i contents)) fs
-  pure (Snapshot ps values)
-  where
-    atMay i xs | i < 0 = Nothing
-               | otherwise = case drop i xs of
-                   value:_ -> Just value
-                   [] -> Nothing
+-- Keep the wire format as a list. Index it once per repository so all
+-- working, historical and branch frames share constant-time lookups.
+type ContentTable = Array Int Content
 
-restoreFrame :: [Content] -> StoredFrame -> Result Frame
+restoreSnapshot :: ContentTable -> StoredSnapshot -> Result Snapshot
+restoreSnapshot contents (StoredSnapshot ps fs) = Snapshot ps <$> traverse resolve fs
+  where
+    resolve i
+      | inRange (bounds contents) i = Right (contents ! i)
+      | otherwise = Left "Invalid content reference"
+
+restoreFrame :: ContentTable -> StoredFrame -> Result Frame
 restoreFrame contents (StoredFrame s ts) = Frame <$> restoreSnapshot contents s <*> pure ts
 
 restoreRepo :: [Content] -> StoredRepo -> Result Repo
-restoreRepo contents (StoredRepo p ns n w b gs bs pins d merges source) = do
+restoreRepo values (StoredRepo p ns n w b gs bs pins d merges source) = do
+  let contents = listArray (0, length values - 1) values
   working' <- restoreSnapshot contents w
   base' <- restoreFrame contents b
   graph' <- M.traverseWithKey (\_ (StoredCommit o prev ids frame a t m) -> do
@@ -184,7 +187,6 @@ validateRepo r = do
         let paths = map name (M.elems (projects s)) ++ map snd (M.keys (files s))
         check (all (not . reserved) paths)
               "Reserved metadata path"
-        check (all (B.all (<= 255)) (M.elems (files s))) "Disk content must be byte strings"
       frame f = do
         snapshot (tree f)
         validateRefs nodes (tips f)

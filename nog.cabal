@@ -11,6 +11,7 @@ common defaults
 library
   import: defaults
   hs-source-dirs: src
+  build-depends: array
   other-modules:
     NoG.Types
     NoG.Path

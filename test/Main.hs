@@ -30,6 +30,12 @@ import System.Exit (exitFailure)
 require :: Bool -> String -> Result ()
 require ok err = unless ok (Left err)
 
+check :: String -> Bool -> Result ()
+check = flip require
+
+reopen :: Repo -> Result Repo
+reopen = decodeRepo . encodeRepo
+
 now :: UTCTime
 now = read "2026-12-21 00:00:00 UTC"
 
@@ -93,11 +99,34 @@ oldState header r = LC.pack header <> runPut (let
     Binary.put (g, bs, pins, detachedFlag)
     if header == "NoG-v2\n" then Binary.put merges else pure ())
 
+checkStorage :: Repo -> Result ()
+checkStorage r = do
+  emptyRepo <- newRepo "empty" "root" "Empty"
+  check "empty content table" (reopen emptyRepo == Right emptyRepo)
+  let contents = [B.pack [byte,'\0','\255'] | byte <- ['\0'..'\255']]
+      add repo (i,bytes) = editFile "a" ("file-" ++ show i) (Just bytes) repo
+  many <- foldM add r (zip [0::Int ..] contents) >>= save "r"
+  modified <- switch "a" "topic" many >>= put "a" "changed" >>= save "a"
+  configured <- setPolicy "release" "a" "topic" modified
+  forM_ [modified,configured] $ \repo -> do
+    loaded <- reopen repo
+    check "content references changed bytes or history" (repo == loaded && encodeRepo loaded == encodeRepo repo)
+  -- A v3 payload starts with the table and working snapshot. Replace its
+  -- sole reference without depending on byte offsets in later frames.
+  one <- newRepo "one" "root" "One" >>= put "root" "content"
+  let prefix i = "NoG-v3\n" <> Binary.encode (["content"] :: [Content]) <>
+                 Binary.encode (root one,workspace one,serial one) <>
+                 Binary.encode (projects (working one)) <>
+                 Binary.encode (M.singleton ("root" :: ProjectId,"code" :: FilePath) (i :: Int))
+      bytes = encodeRepo one
+  check "unexpected v3 test fixture" (L.isPrefixOf (prefix 0) bytes)
+  forM_ [-1,1,maxBound] $ \i ->
+    check "accepted invalid content reference"
+      (decodeRepo (prefix i <> L.drop (L.length (prefix 0)) bytes) == Left "Invalid content reference")
+
 checkPolicies :: Repo -> Result ()
 checkPolicies r = do
-  let check = flip require
-      value repo = M.lookup "code" (localFiles (working repo) "a")
-      reopen = decodeRepo . encodeRepo
+  let value repo = M.lookup "code" (localFiles (working repo) "a")
   stable <- switch "a" "stable" r >>= put "a" "stable" >>= save "a" >>= inherit "a"
   settings <- setPolicy "shipping" "a" "stable" stable >>= setPolicy "testing" "a" "main"
   missing <- setPolicy "shipping" "b" "shipping" settings
@@ -149,10 +178,10 @@ checkPolicies r = do
 checkModel :: Result ()
 checkModel = do
   r <- fixture
+  checkStorage r
   checkSync r
   checkPolicies r
-  let check = flip require
-      rejects repo = isLeft (decodeRepo (encodeRepo repo))
+  let rejects = isLeft . reopen
   check "unknown pin" (rejects r { selections = M.insert "ghost" "dev" (selections r) })
   check "empty selection" (rejects r { selections = M.singleton "r" "" })
   check "missing root selection" (rejects r { selections = M.empty })
